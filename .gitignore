@@ -209,3 +209,6 @@ __marimo__/
 
 # 議事録パイプラインの録音・生成物
 minutes/recordings/
+
+# 計画
+*plan.md
