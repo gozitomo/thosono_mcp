@@ -1,6 +1,9 @@
+from contextlib import contextmanager
+from datetime import datetime
 import gc
 import json
 from pathlib import Path
+import time
 import whisperx
 import whisperx.diarize
 
@@ -22,42 +25,57 @@ def _get_diarize_model():
     global _diarize_model
     if _diarize_model is None:
         _diarize_model = whisperx.diarize.DiarizationPipeline(
-            token=config.HF_TOKEN, device="cpu"
+            token=config.HF_TOKEN, device="mps"
         )
     return _diarize_model
+
+
+@contextmanager
+def _log_step(label: str):
+    """処理ステップの開始・終了時刻と所要時間を出力する。"""
+    start_dt = datetime.now()
+    start_perf = time.perf_counter()
+    print(f"[{start_dt.strftime('%Y-%m-%d %H:%M:%S')}] {label} 開始", flush=True)
+    yield
+    end_dt = datetime.now()
+    elapsed = time.perf_counter() - start_perf
+    print(
+        f"[{end_dt.strftime('%Y-%m-%d %H:%M:%S')}] {label} 終了（所要時間: {elapsed:.1f}秒）",
+        flush=True,
+    )
 
 
 def _diarize_track(audio_path: Path, num_speakers: int | None = None) -> list[dict]:
     """1トラックを文字起こしし->アラインメント->話者分離し、segmentsを返す。"""
     # 2. 文字起こし
-    print("文字起こし中 (M4 CPU)...")
-    model = whisperx.load_model(
-        model_name, device, compute_type=compute_type, language="ja"
-    )
-    audio = whisperx.load_audio(audio_path)
-    result = model.transcribe(audio, batch_size=batch_size)
+    with _log_step("文字起こし (M4 CPU)"):
+        model = whisperx.load_model(
+            model_name, device, compute_type=compute_type, language="ja"
+        )
+        audio = whisperx.load_audio(audio_path)
+        result = model.transcribe(audio, batch_size=batch_size)
 
     gc.collect()
 
     # 3. アライメント（位置合わせ）
-    print("アライメント中...")
-    model_a, metadata = whisperx.load_align_model(language_code="ja", device=device)
-    result = whisperx.align(
-        result["segments"],
-        model_a,
-        metadata,
-        audio,
-        device,
-        return_char_alignments=False,
-    )
+    with _log_step("アライメント"):
+        model_a, metadata = whisperx.load_align_model(language_code="ja", device=device)
+        result = whisperx.align(
+            result["segments"],
+            model_a,
+            metadata,
+            audio,
+            device,
+            return_char_alignments=False,
+        )
 
     gc.collect()
 
     # 4. 話者分離
-    print("話者分離中...")
-    diarize_model = _get_diarize_model()
-    diarize_segments = diarize_model(audio, num_speakers=num_speakers)
-    result = whisperx.assign_word_speakers(diarize_segments, result)
+    with _log_step("話者分離"):
+        diarize_model = _get_diarize_model()
+        diarize_segments = diarize_model(audio, num_speakers=num_speakers)
+        result = whisperx.assign_word_speakers(diarize_segments, result)
 
     # SPEAKER_XX を speaker_1, speaker_2... に付け替える（登場順）
     labels: dict[str, str] = {}
