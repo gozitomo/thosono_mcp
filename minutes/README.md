@@ -1,100 +1,151 @@
-# minutes — Zoom会議 議事録パイプライン（1対1版）
+# minutes — 会議 議事録パイプライン
 
-Zoom会議の音声を「自分」「相手」の2トラックで録音し、会議後に一括で
-文字起こし → Gemini で議事録化します。**主催者権限は不要**です（OSレベルで音声を取得するため）。
+オンライン会議（1対1の2トラック録音）および、録音済み音声ファイル（`.m4a` 等の複数人会議）から、文字起こし・話者分離・Gemini による議事録作成を行うパイプラインです。
 
 > ⚠️ 相手の声を録音・文字起こしします。**会議冒頭で「議事録用に文字起こしします」と一言伝える**ことを推奨します。
 
+---
+
 ## 仕組み
 
-```
-[会議中]  マイク ─────────────→ self.wav
-          Zoomの相手の声（システム音声）
-            └ BlackHole 経由 ──→ others.wav
+### パターンA：1対1オンライン会議（2トラック録音）
+```text
+[会議中]  マイク ──────────────────────→ self.wav
+          相手の声（BlackHole 経由） ──→ others.wav
 
 [会議後]  self.wav / others.wav
-            → faster-whisper で文字起こし（時刻付き）
-            → 時刻順にマージ（self / other ラベル）
-            → Gemini で議事録化 → minutes.md
+            → faster-whisper で文字起こし（minutes/transcribe/stt.py）
+            → 時刻順にマージ（self / other ラベル）→ transcript.json
+            → Gemini で議事録化（minutes/summarize/gemini.py）→ minutes.md
 ```
+
+### パターンB：複数人会議・録音済み音声（`.m4a` 等）
+```text
+録音音声（例: meeting.m4a）
+  → WhisperX で文字起こし ＋ アライメント ＋ pyannote 話者分離（minutes/transcribe/diarize.py）
+  → speaker_1, speaker_2, ... ラベル付き transcript.json
+  →（任意）minutes/speakers.json または transcript.json で話者名を設定
+  → Gemini で発言者付きの議事録を生成（minutes/summarize/gemini.py）→ minutes.md
+```
+
+---
 
 ## 事前準備（初回のみ）
 
-### 1. 依存パッケージ
+コマンドはすべてプロジェクトルート（`thosono_mcp/`）で実行します。
 
+### 1. 依存パッケージ
 ```bash
 uv sync --group minutes
 ```
 
-`sounddevice` の動作には PortAudio が必要です:
-
+macOS で録音・音声読み込みを行うため、Homebrew で以下を導入します：
 ```bash
-brew install portaudio
+brew install portaudio ffmpeg
 ```
 
-### 2. 仮想オーディオ（相手の声を録るため）
-
+### 2. 仮想オーディオ（1対1で相手の声を録る場合）
 ```bash
 brew install blackhole-2ch
 ```
 
-インストール後、**音を聞きながら録音する**ために「マルチ出力装置」を作ります:
-
+インストール後、**音を聞きながら録音する**ために「複数出力装置」を作成します：
 1. 「Audio MIDI設定」アプリを開く
 2. 左下「＋」→「複数出力装置を作成」
 3. 「BlackHole 2ch」と「自分のスピーカー/イヤホン」の両方にチェック
-4. macOSのサウンド出力を、作成した「複数出力装置」に設定
-   （これでスピーカーからも音が出つつ、BlackHoleにも音が流れる）
+4. macOS のサウンド出力を、作成した「複数出力装置」に設定
 
-Zoom側の設定は不要です（システム音声を丸ごと拾うため）。
-
-### 3. デバイス名の確認
-
+### 3. デバイス名の確認（録音を使う場合）
 ```bash
-python -m minutes.capture.recorder --list
+uv run python -m minutes.capture.recorder --list
+```
+一覧に出る BlackHole の正確な名前を確認し、必要なら `.env` に設定します（既定値は `BlackHole 2ch`）。
+
+### 4. 環境変数の設定
+`.env` またはシェル環境変数に設定します：
+
+```env
+GEMINI_API_KEY="your_gemini_api_key"
+HF_TOKEN="your_huggingface_token"            # diarize.py を使う場合は必須
 ```
 
-一覧に出る BlackHole の正確な名前（例 `BlackHole 2ch`）を確認し、
-必要なら `.env` に設定します:
+その他、`minutes/config.py` では以下の環境変数で上書きできます：
+- `MINUTES_MIC_DEVICE`（既定: OS既定入力）
+- `MINUTES_SYSTEM_AUDIO_DEVICE`（既定: `BlackHole 2ch`）
+- `MINUTES_WHISPER_MODEL`（既定: `large-v3`）※`diarize.py` 内は現在 `large-v2` を使用
+- `MINUTES_WHISPER_LANGUAGE`（既定: `ja`）
+- `MINUTES_WHISPER_COMPUTE_TYPE`（既定: `int8`）
+- `MINUTES_GEMINI_MODEL`（既定: `gemini-3.8-flash`）
 
-```
-MINUTES_SYSTEM_AUDIO_DEVICE=BlackHole 2ch
-GEMINI_API_KEY=（既存の.envにあればそのままでOK）
-```
-
-### 4. 発言者名の設定
-
-`minutes/speakers.json` の `"other"` を相手の名前かメールに書き換えます:
-
-```json
-{ "self": "自分", "other": "tanaka@example.com" }
-```
+---
 
 ## 使い方
 
-### 会議中：録音
+### A. 1対1のオンライン会議を録音して議事録化する
 
+#### 1. 会議中：録音
 ```bash
-python -m minutes.capture.recorder --name 打合せ
+uv run python -m minutes.capture.recorder --name 打合せ
+```
+`Ctrl+C` で停止すると、`minutes/recordings/<日時>_打合せ/` に `self.wav` と `others.wav` が保存されます。
+
+#### 2. 会議後：文字起こし＋議事録生成（一括）
+```bash
+# 最新の録音フォルダを自動選択して処理
+uv run python -m minutes.pipeline
+
+# フォルダを指定して処理
+uv run python -m minutes.pipeline minutes/recordings/2026-07-26_1430_打合せ
+```
+完了すると同じフォルダに `transcript.json` と `minutes.md` が生成されます。
+
+---
+
+### B. 複数人会議・録音済み音声（`.m4a` 等）を議事録化する
+
+#### 1. 文字起こし ＋ 話者分離
+`--speakers` に参加人数を指定して `minutes.transcribe.diarize` を実行します（各ステップの開始・終了時刻と所要時間が出力されます）：
+```bash
+uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/meeting.m4a --speakers 7
+```
+同じフォルダに、`speaker_1`, `speaker_2`, ... が割り当てられた `transcript.json` が生成されます。
+
+#### 2. 話者名の設定（任意）
+`minutes/speakers.json` を作成して話者ラベルと実名を対応付けるか、`transcript.json` 内の `"speaker"` を直接実名に書き換えます。
+（`minutes/speakers.json` が無い場合は `{"self": "自分", "other": "相手"}` が既定値として使われます。）
+
+```json
+{
+  "speaker_1": "山田",
+  "speaker_2": "佐藤"
+}
 ```
 
-`Ctrl+C` で停止。`recordings/<日時>_打合せ/` に `self.wav` と `others.wav` が保存されます。
+#### 3. 議事録生成
+```bash
+uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
+```
+同じフォルダに `minutes.md` が生成されます。
 
-### 会議後：議事録生成（一括）
+---
+
+## セキュリティ：API キーを `.env` に置かずに実行する例（macOS キーチェーン）
+
+`.env` に `GEMINI_API_KEY` を平文で保存したくない場合は、macOS キーチェーンに登録して実行時だけ環境変数へ渡せます。
 
 ```bash
-# 最新の録音を自動処理
-python -m minutes.pipeline
+# 初回登録（-w の後にプロンプトが出るのでキーを入力）
+security add-generic-password -a "$USER" -s "thosono_mcp_gemini" -w
 
-# フォルダ指定
-python -m minutes.pipeline recordings/2026-07-26_1430_打合せ
+# 実行時
+export GEMINI_API_KEY="$(security find-generic-password -a "$USER" -s "thosono_mcp_gemini" -w)"
+uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
+unset GEMINI_API_KEY
 ```
 
-完了すると同じフォルダに `transcript.json`（文字起こし）と `minutes.md`（議事録）ができます。
+---
 
-## 将来の拡張メモ
+## 今後の拡張アイデア
 
-- **3人以上に対応**: `others.wav` が複数人ミックスになるため、`minutes/transcribe/` に
-  話者分離（pyannote 等）の `diarize.py` を追加し、Speaker A/B/C を割り当てる。
-- **話者名の自動特定**: Zoom画面のアクティブスピーカー名をOCRし、時刻で音声と突き合わせる。
-- **リアルタイム化**: 録音を一定間隔で区切って逐次 Whisper→Gemini に流す。
+- **10分チャンクの逐次処理＋話者統合**: 長時間会議を10分単位で分割して `diarize`（`return_embeddings=True`）し、話者埋め込みベクトルを統合してリアルタイムに近づける。
+- **Web UI 化**: 録音操作・ファイルアップロード・議事録プレビューをブラウザ（PC / iPhone）から行える画面の追加。
