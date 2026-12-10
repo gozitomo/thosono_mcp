@@ -1,0 +1,117 @@
+# 議事録パイプライン 引き継ぎ書
+
+作成日: 2026-12-10 / 対象: `minutes/`（話者分離つき議事録作成）
+
+> このファイルには実名・トークン・請求先IDなどの機密情報を書かないこと。
+
+## 1. 目的と現状
+
+スマホのボイスメモ（m4a）や録音ファイルから、**話者分離つきの議事録**を作る。
+現状は **Mac 上の CLI だけ**で動く。クラウド化・画面化は設計済みだが未着手。
+
+```
+音声(m4a) → whisperx 文字起こし → アライメント → 話者分離(pyannote)
+          → transcript.json → Gemini で議事録化 → minutes.md
+```
+
+## 2. 構成
+
+| ファイル | 役割 |
+|---|---|
+| `minutes/transcribe/diarize.py` | whisperx による文字起こし＋話者分離。`transcript.json` を出力 |
+| `minutes/transcribe/stt.py` | 旧: faster-whisper で `self.wav` / `others.wav` を文字起こし（1対1オンライン用） |
+| `minutes/summarize/gemini.py` | `transcript.json` → `minutes.md`（Gemini）。プロンプトは話者帰属を重視 |
+| `minutes/capture/recorder.py` | PC録音（BlackHole + マイクの2トラック） |
+| `minutes/pipeline.py` | 一括実行。**対面（diarize）には未対応・要修正（後述）** |
+| `minutes/config.py` | 設定。`.env` を自前パーサで読む |
+| `minutes/recordings/` | 録音と生成物（`.gitignore` 済み。コミットしない） |
+
+依存は `pyproject.toml` の `[dependency-groups] minutes` に分離済み（本番の Docker イメージには入らない）。
+手元で使うときは `uv sync --group minutes`。
+
+## 3. 使い方
+
+### 対面（ボイスメモ）
+```bash
+HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
+  uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/<音声>.m4a --speakers <人数> 2>&1 | tee diarize.log
+```
+- `transcript.json` が音声と同じフォルダに出る。
+- `--speakers` は**固定人数**。既定は 2（対面で3人以上のとき指定を忘れると2人にまとめられる）。人数が途中で変わる会議は `min_speakers/max_speakers` の範囲指定が望ましい（未実装）。
+
+### 議事録化だけ
+```bash
+uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
+```
+**`python -m minutes.pipeline` は使わない**（`transcribe_session` が音声ファイル無しで空の `transcript.json` を書き、話者分離の結果を上書きする）。
+
+## 4. 性能（M4 MacBook Air / 90分の会議）
+
+| 段階 | 以前(CPU) | 現在 | 備考 |
+|---|---|---|---|
+| 文字起こし | 約29分 | 約23分 | faster-whisper large-v2 / CPU / int8 / batch 4。**Metal非対応** |
+| アライメント | 約3.7分 | 約2.8分 | CPU |
+| 話者分離 | 約43分 | **約5.7分** | `device="mps"` で約7.6倍速 |
+| 合計 | 約76分 | **約32分** | 実時間比 約0.35 |
+
+- 各段階に `_log_step` で開始・終了時刻と所要時間を出している。
+- 時刻（壁時計）と所要時間がずれていたら**スリープしていた**証拠。`caffeinate -i` ＋電源接続で防ぐ。
+- 今後の最大ボトルネックは文字起こし（全体の約7割）。
+
+## 5. 決定事項・方針
+
+- **対面は別コマンド**（ファイル入力）、オンライン1対1は従来の2トラック方式。
+- 話者ラベルは登場順に `speaker_1, speaker_2…` へ付け替え。**名前の対応は会議ごと**に持つ（下記未実装）。
+- 秘密情報は**プロジェクトフォルダに置かない**方針（AIエディタに読まれるため）。
+  - GCP: `gcloud auth application-default login`（鍵ファイルは作らない）。
+  - Hugging Face: `hf auth login`（ホーム配下）。`.env` に置く場合も `.gitignore` 済みか確認。
+- 実名・録音・生成物はコミットしない。計画書（`計画.md`, `議事録UI計画.md`）もコミットしない。
+- クラウド化は「Firebase 郵便受け方式」を第一候補とする（Mac は外部公開しない）:
+  iPhone → Storage にアップロード + Firestore にジョブ登録 → Mac のワーカーが拾って処理 → 結果を書き戻し → 画面で確認。
+  ネイティブアプリは不要（Web画面）。録音はボイスメモ任せ。
+- 音声を丸ごと Gemini に渡す方式との A/B 比較は未実施（価値があるか判断材料として推奨）。
+
+## 6. Google Cloud の状態
+
+| プロジェクト | 状態 | 役割 |
+|---|---|---|
+| `thosono-gemini`（`gen-lang-client-…`） | **課金リンク解除済み（無料枠）**。AI Studio が自動作成。ライター権限のみ（当初オーナー不在） | Gemini の API キーを持つだけ。`ais-gemini-key-…` サービスアカウントは**削除・流用しない** |
+| `thosono-minutes` | 課金リンク済み（請求先アカウント名 `thosono`）。自分がオーナー。フォルダ配下。Storage / Firestore API を有効化済み | 議事録基盤（Storage・Firestore・将来の Hosting/Auth・ワーカー用SA） |
+
+- 予算アラート: 請求先アカウント単位で作成（アラートのみで上限ではない）。**作成済みか要再確認**。
+- Gemini 無料枠は入力が改善に使われる可能性がある。実会議データを渡す前に規約を確認し、有料枠 or `thosono-minutes` 上の Vertex AI（APIキー不要）への移行を検討。
+- `thosono-minutes` の自分のオーナー権限は過剰（警告あり）。完成後はワーカー用サービスアカウント＋なりすまし（`--impersonate-service-account`、鍵ファイルなし）で最小権限にする。外す前に他のオーナーがいるか確認。
+
+## 7. 未実装・TODO（優先順）
+
+1. **会議ごとの話者名対応**: `gemini.py` の `_load_speaker_map()` は `config.SPEAKERS_JSON`（`minutes/speakers.json`）を読む作りのまま。
+   - `minutes/speakers.json` は削除済み（実名を載せないため）。**このままだと `speaker_N` が名前に置換されない**（既定の `self/other` になる）。
+   - 対応: `recordings/<会議>/speakers.json` を優先して読み、無ければ既定値。`config.SPEAKERS_JSON` は削除。README も更新。
+   - 将来は画面で入力 → Firestore のジョブドキュメント `speakerMap` に保存。
+2. **文字起こしの高速化**（次に着手予定）: `mlx-whisper`（Metal）への置き換えを試す。
+   - whisperx の `align` / `assign_word_speakers` に渡せる形（`segments` の `text/start/end`）へ変換する想定（要検証）。
+   - 他に `large-v3-turbo` / `medium`、`batch_size` 増。日本語精度は同じ音声で聴き比べる。
+3. **`pipeline.py` の整理**: 「音声ファイル → minutes.md」を1関数に。`main()` の `add_argument(..., diarize=False)` は無効な引数（確認時点）。
+4. **`diarize.py` の整理**:
+   - モジュール先頭の `HF_TOKEN` 未設定チェックが import 時に `SystemExit` を起こす（関数内へ移す）。
+   - `audio_path` を `str()` で渡す。モデル名・言語を `config`（`WHISPER_MODEL` 等）に寄せる。`device` 定数の整理（アライメントも `mps` を試す余地）。
+   - `--min-speakers / --max-speakers` を追加（人数が途中で増える会議向け）。
+5. **ハルシネーション対策**: 聞き取れない区間で同じ句が延々と繰り返される（例: 「…?」×数十回）。長すぎる `text` や繰り返しを検出して除外/`（聞き取り不能）` にする後処理。
+6. 話者分離と文字起こしの**並列化**（話者分離がGPU、文字起こしがCPUなので可能。現在の効果は約5.7分分で小さめ）。
+7. クラウド基盤の構築（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。
+
+## 8. 既知の問題・注意
+
+- `torchcodec is not installed correctly` の警告: Homebrew の ffmpeg が 9 系で torchcodec（4〜7対応）と合わない。**実害なし**（whisperx は ffmpeg コマンドで読み込む）。消すなら `ffmpeg@7` ＋ `DYLD_FALLBACK_LIBRARY_PATH`（`.env` では効かない）。
+- 毎回 Hugging Face へ問い合わせてタイムアウト警告が出る → モデル取得済みなら `HF_HUB_OFFLINE=1`。
+- `std(): degrees of freedom` 警告は無視してよい。
+- 長時間処理は**エディタ/エージェントから切り離した単独ターミナル**で実行する（`^C` が送られて中断された事例あり）。
+- 話者分離は過剰に分かれることがある（9ラベル / 実際は7〜8人）。名前対応で吸収する。
+- Cloud Run の HTTP リクエスト上限（約32MiB）を超えるため、音声のクラウド送信は Storage への直接アップロードにする。
+- Gemini の料金・モデル名は変わりやすい。実装前に公式の料金ページで確認。
+
+## 9. コミット前チェック
+
+- 実名入りの `speakers.json`、`recordings/`、`*.log`、`.env`、計画書（`計画.md` / `議事録UI計画.md`）を含めない。
+- `git add -A` を避け、ファイルを明示して追加。`git diff --cached` で確認。
+- 過去のコミットの `speakers.json` はダミー値のみ（実名は履歴に入っていない）。
