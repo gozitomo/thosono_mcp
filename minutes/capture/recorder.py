@@ -15,7 +15,9 @@ Macでシステム音声を録るには仮想オーディオデバイス(BlackHo
 """
 
 import argparse
+import os
 import queue
+import signal
 import sys
 import threading
 from datetime import datetime
@@ -45,10 +47,14 @@ class _TrackWriter:
         self._stop = threading.Event()
         self._stream: sd.InputStream | None = None
         self._thread: threading.Thread | None = None
+        self._last_status: str | None = None
 
     def _callback(self, indata, frames, time, status):  # noqa: ANN001
+        if self._stop.is_set():
+            return
         if status:
-            print(f"[{self.path.name}] {status}", file=sys.stderr)
+            # コールバック内でのstderr出力は停止時のロック競合を避けるため記録のみ行う
+            self._last_status = str(status)
         self._q.put(indata.copy())
 
     def _drain(self) -> None:
@@ -76,17 +82,64 @@ class _TrackWriter:
         )
         self._stream.start()
 
-    def stop(self) -> None:
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
+    def stop(self) -> bool:
+        """録音を停止してファイルをフラッシュする。ストリームが正常終了したらTrueを返す。"""
         self._stop.set()
+        stream_closed = True
+        if self._stream is not None:
+            stream = self._stream
+            self._stream = None
+
+            def _close_stream() -> None:
+                try:
+                    stream.abort()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+            # CoreAudio/PortAudioのstop/closeがハングする場合に備えてタイムアウト付きで待機
+            close_thread = threading.Thread(target=_close_stream, daemon=True)
+            close_thread.start()
+            close_thread.join(timeout=2.0)
+            stream_closed = not close_thread.is_alive()
+
         if self._thread is not None:
-            self._thread.join()
+            self._thread.join(timeout=5.0)
+        if self._last_status:
+            print(f"[{self.path.name}] {self._last_status}", file=sys.stderr)
+        return stream_closed
 
 
-def record(session_name: str | None = None) -> Path:
-    """2トラック同時録音を開始し、Ctrl+Cで停止して保存フォルダのパスを返す。"""
+def _install_stop_handlers(stop_event: threading.Event) -> dict[int, object]:
+    """SIGINT/SIGTERMを捕捉して停止イベントを立てる。2回目のSIGINTでは即時終了する。"""
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+
+    previous: dict[int, object] = {}
+
+    def _handle_signal(signum, _frame):  # noqa: ANN001
+        if not stop_event.is_set():
+            stop_event.set()
+            return
+        if signum == signal.SIGINT:
+            os._exit(130)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        previous[sig] = signal.getsignal(sig)
+        signal.signal(sig, _handle_signal)
+    return previous
+
+
+def _restore_handlers(previous: dict[int, object]) -> None:
+    for sig, handler in previous.items():
+        signal.signal(sig, handler)
+
+
+def _record(session_name: str | None = None) -> tuple[Path, bool]:
+    """2トラック同時録音を開始し、Ctrl+Cで停止して (保存フォルダ, 全ストリーム正常終了) を返す。"""
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
     folder_name = f"{stamp}_{session_name}" if session_name else stamp
     out_dir = config.RECORDINGS_DIR / folder_name
@@ -110,17 +163,37 @@ def record(session_name: str | None = None) -> Path:
     print(f"録音開始 → {out_dir}")
     print("  self.wav   : マイク")
     print(f"  others.wav : {config.SYSTEM_AUDIO_DEVICE}")
-    print("停止するには Ctrl+C を押してください。")
-    for w in writers:
-        w.start()
+    print("停止するには Ctrl+C を押してください。", flush=True)
+
+    stop_event = threading.Event()
+    previous_handlers = _install_stop_handlers(stop_event)
+    all_closed = True
     try:
-        threading.Event().wait()  # Ctrl+Cまで待機
+        for w in writers:
+            w.start()
+        while not stop_event.is_set():
+            stop_event.wait(timeout=0.5)
+        print("\n停止中...", flush=True)
     except KeyboardInterrupt:
-        print("\n停止中...")
+        print("\n停止中...", flush=True)
+        stop_event.set()
     finally:
         for w in writers:
-            w.stop()
-    print(f"保存しました: {out_dir}")
+            try:
+                if not w.stop():
+                    all_closed = False
+            except Exception as e:
+                print(f"[{w.path.name}] 停止エラー: {e}", file=sys.stderr)
+                all_closed = False
+        _restore_handlers(previous_handlers)
+
+    print(f"保存しました: {out_dir}", flush=True)
+    return out_dir, all_closed
+
+
+def record(session_name: str | None = None) -> Path:
+    """2トラック同時録音を開始し、Ctrl+Cで停止して保存フォルダのパスを返す。"""
+    out_dir, _ = _record(session_name)
     return out_dir
 
 
@@ -133,7 +206,17 @@ def main() -> None:
     if args.list:
         list_devices()
         return
-    record(args.name)
+    _, all_closed = _record(args.name)
+    if not all_closed:
+        # PortAudioのcloseがハングした場合、atexit(Pa_Terminate)での永続ハングを回避して終了する
+        print(
+            "警告: オーディオストリームの終了がタイムアウトしたためプロセスを終了します。",
+            file=sys.stderr,
+            flush=True,
+        )
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
 
 
 if __name__ == "__main__":
