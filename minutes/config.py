@@ -12,11 +12,10 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_DIR.parent
 RECORDINGS_DIR = PACKAGE_DIR / "recordings"
 SPEAKERS_JSON = PACKAGE_DIR / "speakers.json"
-HF_TOKEN = os.getenv("HF_TOKEN")  # Hugging Face トークン
 
 
 def _load_dotenv() -> None:
-    """プロジェクト直下の .env を読み込む（既存の環境変数は上書きしない）。
+    """プロジェクト直下の .env を読み込む（既存の非空な環境変数は上書きしない）。
 
     このプロジェクトは python-dotenv を使わない方針なので、依存を増やさず
     最小限の自前パーサで KEY=VALUE を読む。ローカル実行で GEMINI_API_KEY 等を
@@ -32,10 +31,13 @@ def _load_dotenv() -> None:
         key, _, value = line.partition("=")
         key = key.strip()
         value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
+        if not os.environ.get(key):
+            os.environ[key] = value
 
 
 _load_dotenv()
+
+HF_TOKEN = os.getenv("HF_TOKEN")  # Hugging Face トークン
 
 # --- 録音デバイス ---
 # 自分のマイク（Noneなら既定の入力デバイス）
