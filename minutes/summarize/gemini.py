@@ -14,19 +14,24 @@ from google.genai import types
 from minutes import config
 
 _PROMPT = """あなたは優秀な議事録作成者です。
-以下は1対1のオンライン会議の文字起こしです。時刻順に「発言者: 発言内容」で並んでいます。
+以下は複数人の会議の文字起こしです。時刻順に「発言者: 発言内容」で並んでいます。
+発言者名は話者分離の結果なので、同じ人が別の名前に分かれたり、別の人が混ざったりすることがあります。
+文脈から明らかな場合だけ補正し、確証がなければそのまま使ってください。
 
-これを読みやすい議事録(Markdown)にまとめてください。構成は次の通り:
+参加者（正しい表記）: {participants}
+
+次の構成のMarkdownで、**誰が何を言ったかが分かる**議事録にまとめてください。
 
 # 議事録
-- **日時 / 参加者**（参加者は文字起こしに登場する発言者名を使う）
+- **参加者**
 - ## 要約（3〜5行）
-- ## 決定事項（箇条書き。無ければ「特になし」）
-- ## ToDo / アクションアイテム（担当者と期限が分かれば明記。無ければ「特になし」）
-- ## 主な論点・議論の流れ（箇条書き）
+- ## 決定事項（各項目に「提案: 誰」「賛成/懸念: 誰」を添える。無ければ「特になし」）
+- ## ToDo（担当者と期限。無ければ「特になし」）
+- ## 議論の流れ（トピックごとに、発言者名つきで意見を書く。例: 「山田: ○○を提案」「佐藤: △△を懸念」）
+- ## 発言者別の主な意見（発言者ごとに2〜3行）
 
 注意:
-- 文字起こしの誤変換は文脈から自然に補正してよい。
+- 文字起こしの誤変換は文脈から補正してよい。人名は参加者の表記に合わせる。
 - 事実を創作しない。曖昧な点は「（要確認）」と付す。
 
 --- 文字起こし ---
@@ -54,10 +59,13 @@ def summarize_session(session_dir: Path) -> Path:
     session_dir = Path(session_dir)
     transcript_path = session_dir / "transcript.json"
     if not transcript_path.exists():
-        raise FileNotFoundError(f"{transcript_path} がありません。先に文字起こしを実行してください。")
+        raise FileNotFoundError(
+            f"{transcript_path} がありません。先に文字起こしを実行してください。"
+        )
 
     segments = json.loads(transcript_path.read_text(encoding="utf-8"))
     speaker_map = _load_speaker_map()
+    participants = "、".join(sorted(set(speaker_map.values())))
     conversation = _format_conversation(segments, speaker_map)
 
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
@@ -66,7 +74,13 @@ def summarize_session(session_dir: Path) -> Path:
         contents=[
             types.Content(
                 role="user",
-                parts=[types.Part(text=_PROMPT.format(conversation=conversation))],
+                parts=[
+                    types.Part(
+                        text=_PROMPT.format(
+                            participants=participants, conversation=conversation
+                        )
+                    )
+                ],
             )
         ],
     )
