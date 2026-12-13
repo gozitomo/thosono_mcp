@@ -16,8 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
-# 状態: uploaded → queued → transcribing → summarizing → done / error
-STATUSES = ("uploaded", "queued", "transcribing", "summarizing", "done", "error")
+# 状態: (recording →) uploaded → queued → transcribing → summarizing → done / error
+STATUSES = ("recording", "uploaded", "queued", "transcribing", "summarizing", "done", "error")
 ACTIVE_STATUSES = ("transcribing", "summarizing")
 
 JOB_FILE = "job.json"

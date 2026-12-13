@@ -27,7 +27,7 @@ def _default_runner(*args, **kwargs) -> Path:
     return run(*args, **kwargs)
 
 
-class _KeepAwake:
+class KeepAwake:
     """macOS で処理中だけスリープを防ぐ（caffeinate）。"""
 
     def __init__(self) -> None:
@@ -55,6 +55,9 @@ class Worker:
         self._queue: queue.Queue[tuple[str, bool]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self.current: str | None = None
+        # 録音中は新しいジョブを始めない（文字起こしの CPU 負荷で録音が途切れないように）
+        self._gate = threading.Event()
+        self._gate.set()
         # ジョブが完了またはエラーで終わったときに呼ぶ関数（iCloud への書き戻しなど）
         self.on_finish: list[Callable[[Session], None]] = []
 
@@ -71,6 +74,13 @@ class Worker:
         self.jobs.save(session)
         self._queue.put((session.id, force))
 
+    def hold(self) -> None:
+        """新しいジョブを始めないようにする（処理中のジョブはそのまま続く）。"""
+        self._gate.clear()
+
+    def release(self) -> None:
+        self._gate.set()
+
     def wait_idle(self, timeout: float = 10.0) -> bool:
         """キューが空で処理中でもない状態になるまで待つ（テスト用）。"""
         deadline = time.monotonic() + timeout
@@ -84,7 +94,14 @@ class Worker:
     def _recover(self) -> None:
         """サーバー再起動時: 処理途中だったものはエラーに、待ち行列にいたものは積み直す。"""
         for session in self.jobs.list():
-            if session.status in ACTIVE_STATUSES:
+            if session.status == "recording":
+                session.status = "error"
+                session.error = (
+                    "録音中にサーバーが停止しました。停止までの録音は残っているので、"
+                    "「続きから再実行」でそこまでを議事録にできます。"
+                )
+                self.jobs.save(session)
+            elif session.status in ACTIVE_STATUSES:
                 session.status = "error"
                 session.error = "サーバーの停止で処理が中断されました。再実行してください。"
                 self.jobs.save(session)
@@ -94,6 +111,7 @@ class Worker:
     def _loop(self) -> None:
         while True:
             session_id, force = self._queue.get()
+            self._gate.wait()
             try:
                 self._process(session_id, force)
             finally:
@@ -122,7 +140,7 @@ class Worker:
             session.progress["timings"] = {}
 
         try:
-            with _KeepAwake():
+            with KeepAwake():
                 self.runner(
                     target,
                     num_speakers=hint.get("num"),

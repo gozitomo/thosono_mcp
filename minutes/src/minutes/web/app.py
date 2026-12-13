@@ -1,7 +1,7 @@
 """議事録 Web 画面の API（A: Mac ローカルサーバー）。
 
-127.0.0.1 でだけ待ち受け、iPhone からは `tailscale serve` 経由（HTTPS）で開く前提。
-アプリ側の認証は無い（tailnet に入れる＝自分、という前提）ので、外部に直接公開しないこと。
+127.0.0.1 でだけ待ち受け、Mac のブラウザから使う（iPhone とは iCloud Drive の受付フォルダでやり取りする）。
+アプリ側の認証は無い（Mac にログインできる人＝使える人、という前提）ので、外部に公開しないこと。
 """
 
 from __future__ import annotations
@@ -18,6 +18,12 @@ from pydantic import BaseModel
 from minutes import config
 from minutes.pipeline import AUDIO_SUFFIXES
 from minutes.web.inbox import InboxWatcher
+from minutes.web.recording import (
+    OutputSwitcher,
+    RecorderFactory,
+    RecordingController,
+    RecordingError,
+)
 from minutes.web.store import ACTIVE_STATUSES, LocalStore, Session, SessionNotFound
 from minutes.web.worker import Runner, Worker
 
@@ -28,13 +34,25 @@ class SpeakerMap(BaseModel):
     speaker_map: dict[str, str]
 
 
+class RecordStart(BaseModel):
+    title: str = ""
+
+
 def create_app(
-    root: Path | None = None, runner: Runner | None = None, inbox_dir: Path | None = None
+    root: Path | None = None,
+    runner: Runner | None = None,
+    inbox_dir: Path | None = None,
+    recorder_factory: RecorderFactory | None = None,
+    output_switcher: OutputSwitcher | None = None,
 ) -> FastAPI:
-    """inbox_dir を渡すと、その下の「受付」フォルダを監視する（iCloud Drive 連携）。"""
+    """inbox_dir を渡すと、その下の「受付」フォルダを監視する（iCloud Drive 連携）。
+
+    recorder_factory / output_switcher はテストで録音デバイスと出力切り替えを差し替えるためのもの。
+    """
     store = LocalStore(root or config.RECORDINGS_DIR)
     worker = Worker(store, store, runner)
     inbox = InboxWatcher(inbox_dir, store, worker) if inbox_dir else None
+    recording = RecordingController(store, worker, recorder_factory, output_switcher)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -44,11 +62,13 @@ def create_app(
         yield
         if inbox:
             inbox.stop()
+        recording.shutdown()
 
     app = FastAPI(title="minutes", lifespan=lifespan)
     app.state.store = store
     app.state.worker = worker
     app.state.inbox = inbox
+    app.state.recording = recording
 
     def load(session_id: str) -> Session:
         try:
@@ -57,6 +77,8 @@ def create_app(
             raise HTTPException(404, "セッションが見つかりません。") from None
 
     def ensure_idle(session: Session) -> None:
+        if session.status == "recording":
+            raise HTTPException(409, "録音中です。録音を止めてから操作してください。")
         if session.status in (*ACTIVE_STATUSES, "queued"):
             raise HTTPException(409, "処理中です。終わってから操作してください。")
 
@@ -133,6 +155,34 @@ def create_app(
         ensure_idle(session)
         worker.enqueue(session, force=force)
         return session.to_dict()
+
+    # --- Mac の2トラック録音 ---
+    def record_op(fn, *args):
+        try:
+            return fn(*args)
+        except RecordingError as e:
+            raise HTTPException(409, str(e)) from None
+
+    @app.get("/api/record/status")
+    def record_status() -> dict:
+        return recording.status()
+
+    @app.post("/api/record/start", status_code=201)
+    def record_start(body: RecordStart) -> dict:
+        return record_op(recording.start, body.title.strip() or "オンライン会議")
+
+    @app.post("/api/record/pause")
+    def record_pause() -> dict:
+        return record_op(recording.pause)
+
+    @app.post("/api/record/resume")
+    def record_resume() -> dict:
+        return record_op(recording.resume)
+
+    @app.post("/api/record/stop")
+    def record_stop() -> dict:
+        """録音を止めて、議事録化のジョブに登録する。"""
+        return record_op(recording.stop).to_dict()
 
     @app.get("/", include_in_schema=False)
     def index():

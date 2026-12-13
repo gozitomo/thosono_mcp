@@ -46,6 +46,9 @@ MIC_DEVICE = os.getenv("MINUTES_MIC_DEVICE") or None
 # BlackHoleを既定出力にすると音が聞こえなくなるので、
 # 「マルチ出力装置（BlackHole + スピーカー）」を作って出力に設定するのが定番。
 SYSTEM_AUDIO_DEVICE = os.getenv("MINUTES_SYSTEM_AUDIO_DEVICE") or "BlackHole 2ch"
+# Web 画面から録音するとき、録音中だけ macOS のサウンド出力をこの装置に切り替える（終了時に元へ戻す）。
+# Audio MIDI設定で作った「複数出力装置」の名前。切り替えには SwitchAudioSource（brew install switchaudio-osx）を使う。
+MULTI_OUTPUT_DEVICE = os.getenv("MINUTES_MULTI_OUTPUT_DEVICE") or "複数出力装置"
 
 SAMPLE_RATE = 16000  # Whisperは16kHzが標準
 CHANNELS = 1
