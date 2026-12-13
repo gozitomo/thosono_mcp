@@ -101,6 +101,7 @@ class OutputSwitcher:
         self.binary = shutil.which(binary) or shutil.which(binary, path="/opt/homebrew/bin:/usr/local/bin")
 
     def available(self) -> bool:
+        """切り替えられるか（SwitchAudioSource があるか）。"""
         return self.binary is not None
 
     def _run(self, *args: str) -> str:
@@ -109,7 +110,12 @@ class OutputSwitcher:
             [self.binary, *args], capture_output=True, text=True, check=True, timeout=5
         ).stdout.strip()
 
-    def current(self) -> str:
+    def current(self) -> str | None:
+        """今の出力。SwitchAudioSource が無ければ PortAudio で調べる（録音中は使わないこと）。"""
+        if self.binary is None:
+            from minutes.capture.recorder import default_output_name
+
+            return default_output_name()
         return self._run("-c", "-t", "output")
 
     def devices(self) -> list[str]:
@@ -155,6 +161,7 @@ class RecordingController:
         self._elapsed = 0.0  # 一時停止までに録音した秒数
         self._resumed_at: float | None = None  # 録音中なら、最後に開始/再開した時刻
         self.alerts: dict[str, str] = {}
+        self._watch_output = False  # 録音中に出力が変わっていないか見張るか
         self._monitor_stop = threading.Event()
 
     # --- 状態 ---
@@ -192,13 +199,15 @@ class RecordingController:
         with self._lock:
             if self.active:
                 raise RecordingError("すでに録音中です。")
+            # 出力が録音できる状態でなければ、セッションを作る前に断る
+            self._notes = []
+            self._switch_output()
             session = self.store.create(
                 title, source="mac_two_track", mode="two_track", audio=list(TRACKS), status="recording"
             )
             recorder = self.recorder_factory(self.store.workdir(session.id))
             self.session, self.recorder = session, recorder
             self.worker.hold()
-            self._switch_output()
             try:
                 recorder.start()
             except Exception as e:
@@ -272,6 +281,17 @@ class RecordingController:
         if recorder is None or self.paused:
             return
         alerts = check_health(recorder.health())
+        if self._watch_output:
+            # Bluetooth イヤホンをつなぐと macOS が出力を勝手に切り替える。すぐに気づけるようにする
+            try:
+                current = self.switcher.current()
+            except (OSError, subprocess.SubprocessError):
+                current = None
+            if current and current != self.output_device:
+                alerts["output:changed"] = (
+                    f"macOS のサウンド出力が「{current}」に変わり、相手の声が録れていません。"
+                    f"出力を「{self.output_device}」に戻してください。"
+                )
         new = [text for key, text in alerts.items() if key not in self.alerts]
         self.alerts = alerts
         for text in new:
@@ -293,16 +313,26 @@ class RecordingController:
 
     # --- 出力の切り替え ---
     def _switch_output(self) -> None:
+        """録音中の出力を複数出力装置にする。相手の声が録れないと分かっているときは RecordingError。"""
         target = self.output_device
+        self._watch_output = False
         if not self.switcher.available():
-            self._notes.append(
-                f"出力を自動で切り替えられません（SwitchAudioSource が未インストール）。"
-                f"macOS のサウンド出力を「{target}」に手動で切り替えてください。"
-            )
+            current = self.switcher.current()
+            if current is None:
+                self._notes.append(
+                    f"出力を確認できませんでした。macOS のサウンド出力が「{target}」になっているか確認してください。"
+                )
+            elif current != target:
+                raise RecordingError(
+                    f"macOS のサウンド出力が「{current}」になっているため、相手の声が録れません。"
+                    f"出力を「{target}」に切り替えてから開始してください"
+                    "（brew install switchaudio-osx を入れると自動で切り替えます）。"
+                )
             return
         try:
             current = self.switcher.current()
             if current == target:
+                self._watch_output = True
                 return
             if target not in self.switcher.devices():
                 self._notes.append(
@@ -311,6 +341,7 @@ class RecordingController:
                 return
             self.switcher.switch(target)
             self._restore_output = current
+            self._watch_output = True
         except (OSError, subprocess.SubprocessError) as e:
             self._notes.append(f"出力を切り替えられませんでした（{e}）。手動で「{target}」にしてください。")
 

@@ -164,6 +164,16 @@ def refresh_devices() -> None:
         print(f"デバイス一覧を読み直せませんでした（起動時の一覧で続けます）: {e}", file=sys.stderr)
 
 
+def default_output_name() -> str | None:
+    """macOS の今のサウンド出力の名前（録音していないときに呼ぶ。一覧を読み直すため）。"""
+    refresh_devices()
+    try:
+        return sd.query_devices(kind="output")["name"]
+    except Exception as e:  # noqa: BLE001
+        print(f"出力デバイスを確認できませんでした: {e}", file=sys.stderr)
+        return None
+
+
 def _check_input_device(device) -> None:  # noqa: ANN001
     if device is None:
         return

@@ -173,11 +173,38 @@ def test_start_failure_marks_error_and_restores_output(make_client):
     assert c.get(f"/api/sessions/{sid}").json()["status"] == "done"
 
 
-def test_notes_when_output_cannot_be_switched(make_client):
-    c = make_client(switcher=FakeSwitcher(available=False))
-    notes = c.post("/api/record/start", json={}).json()["notes"]
-    assert any("手動" in n for n in notes)
+def test_refuses_to_start_when_output_is_wrong_and_cannot_switch(make_client):
+    # SwitchAudioSource が無く、出力がイヤホンのまま → 相手の声が録れないので開始しない
+    c = make_client(switcher=FakeSwitcher(available=False, current="イヤホン"))
+    res = c.post("/api/record/start", json={})
+    assert res.status_code == 409
+    assert "イヤホン" in res.json()["detail"] and "switchaudio-osx" in res.json()["detail"]
+    assert c.get("/api/sessions").json() == []  # セッションも作らない
+    assert c.get("/api/record/status").json()["active"] is False
+
+    # 手動で複数出力装置にしてあれば開始できる
+    c.switcher.output = "複数出力装置"
+    res = c.post("/api/record/start", json={})
+    assert res.status_code == 201
+    assert res.json()["notes"] == []
     c.post("/api/record/stop")
+
+
+def test_alert_when_output_changes_during_recording(make_client):
+    c = make_client()
+    c.post("/api/record/start", json={})
+    rec = c.app_state.recording
+    rec.check()
+    assert c.get("/api/record/status").json()["alerts"] == []
+    c.switcher.output = "イヤホン"  # Bluetooth イヤホンをつないで macOS が切り替えた
+    rec.check()
+    alerts = c.get("/api/record/status").json()["alerts"]
+    assert len(alerts) == 1 and "イヤホン" in alerts[0]
+    assert len(c.notified) == 1
+    c.post("/api/record/stop")
+
+
+def test_notes_when_output_device_is_missing(make_client):
 
     c2 = make_client(switcher=FakeSwitcher(devices=["MacBook Airのスピーカー"]))
     notes = c2.post("/api/record/start", json={}).json()["notes"]
