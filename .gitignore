@@ -212,3 +212,6 @@ minutes/recordings/
 
 # 計画
 *plan.md
+
+# Claude Code などが作る作業用 worktree
+.claude/worktrees/
