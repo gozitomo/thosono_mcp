@@ -4,7 +4,7 @@ Discord Bot（Gemini + MCP による自律型タスク管理）と、会議音�
 
 ## 構成
 
-- **`bot/`**: `discord.py` + `google-genai`（Gemini 3.8 Flash / Automatic Function Calling）による常駐 Discord Bot
+- **`bot/`**: `discord.py` + `google-genai`（Gemini 3.8 Flash / Automatic Function Calling）による常駐 Discord Bot（構成・ツール・TODO は [bot/README.md](bot/README.md) を参照）
 - **`servers/todo.py`**: FastMCP による Google Cloud Firestore TODO 管理サーバー（Bot から stdio で自動起動）
 - **`prompts/`**: Bot 用のプロンプトテンプレート（`motivate.md`, `remind.md`）
 - **`minutes/`**: 録音・文字起こし・話者分離・Gemini 議事録生成パイプライン（詳細は [minutes/README.md](minutes/README.md) を参照）
