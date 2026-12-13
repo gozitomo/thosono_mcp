@@ -2,10 +2,503 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#eaf2fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#18181b" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>議事録</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js"></script>
+<style>
+  :root {
+    --bg: #eaf2fb; --surface: #ffffff; --text: #1c1c1e; --muted: #5f6873; --border: #d5e1ee;
+    --accent: #2f6fde; --accent-text: #ffffff;
+    --ok: #1f8a4c; --busy: #b26a00; --err: #c62f2f; --idle: #6b6b70;
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #18181b; --surface: #232327; --text: #ececee; --muted: #a0a0a8; --border: #34343a;
+      --accent: #6a9cf5; --accent-text: #0e1a33;
+      --ok: #4cc27f; --busy: #f0a640; --err: #f07070; --idle: #a0a0a8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+  header.bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 16px; }
+  header.bar h1 { font-size: 20px; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  a { color: var(--accent); text-decoration: none; }
+  button, .btn {
+    font: inherit; font-size: 15px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    padding: 8px 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; display: inline-block;
+  }
+  button.primary, .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .back { font-size: 22px; padding: 2px 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  .list { display: grid; gap: 10px; }
+  .list a.card { color: inherit; display: block; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .badge { font-size: 13px; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .s-done { color: var(--ok); } .s-error { color: var(--err); }
+  .s-queued, .s-transcribing, .s-summarizing { color: var(--busy); }
+  .s-uploaded { color: var(--idle); }
+  .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+  .error-box { border-color: var(--err); color: var(--err); margin-bottom: 12px; overflow-wrap: anywhere; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 16px 0 12px; overflow-x: auto; }
+  .tabs button { border: none; border-radius: 0; background: none; padding: 8px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .md { overflow-wrap: anywhere; }
+  .md h1 { font-size: 22px; } .md h2 { font-size: 18px; margin-top: 1.4em; } .md h3 { font-size: 16px; }
+  .md ul, .md ol { padding-left: 1.4em; }
+  .transcript { display: grid; gap: 10px; }
+  .utt { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+  .utt .who { font-weight: 600; font-size: 14px; }
+  .utt .time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .utt .text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  form .field { margin-bottom: 16px; }
+  label.lbl { display: block; font-weight: 600; margin-bottom: 6px; }
+  input[type=text], input[type=number] {
+    font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text);
+  }
+  input[type=number] { width: 90px; }
+  input[type=file] { font: inherit; max-width: 100%; }
+  .choices { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+  .choices label { display: flex; align-items: center; gap: 6px; }
+  progress { width: 100%; height: 8px; }
+  .speaker { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .speaker:last-child { border-bottom: none; }
+  .speaker .samples { color: var(--muted); font-size: 14px; display: grid; gap: 2px; }
+  .speaker .samples div {
+    overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .timings { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .toast {
+    position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; font-size: 14px;
+    opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px);
+  }
+  .toast.show { opacity: 1; }
+</style>
 </head>
 <body>
-<p>議事録 API は動いています。画面はステップ2で作ります。API の一覧は <a href="/docs">/docs</a>。</p>
+<main id="app"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+// ---- API クライアント（B へ移るときはここを Firebase SDK に差し替える）----
+const api = {
+  async json(path, opts = {}) {
+    const res = await fetch(path, opts);
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.status === 204 ? null : res.json();
+  },
+  listSessions: () => api.json("/api/sessions"),
+  getSession: (id) => api.json(`/api/sessions/${encodeURIComponent(id)}`),
+  getTranscript: (id) => api.json(`/api/sessions/${encodeURIComponent(id)}/transcript`),
+  async getMinutes(id) {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/minutes`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(await errorMessage(res));
+    return res.text();
+  },
+  saveSpeakers: (id, speakerMap) => api.json(`/api/sessions/${encodeURIComponent(id)}/speakers`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ speaker_map: speakerMap }),
+  }),
+  retry: (id, force = false) => api.json(`/api/sessions/${encodeURIComponent(id)}/retry?force=${force}`, { method: "POST" }),
+  // アップロードは進捗を出したいので XHR を使う
+  upload(formData, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/sessions");
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () => {
+        let body = null;
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+        else reject(new Error((body && body.detail) || `アップロードに失敗しました（${xhr.status}）`));
+      };
+      xhr.onerror = () => reject(new Error("通信に失敗しました。"));
+      xhr.send(formData);
+    });
+  },
+};
+
+async function errorMessage(res) {
+  try {
+    const body = await res.json();
+    if (typeof body.detail === "string") return body.detail;
+  } catch {}
+  return `エラーが発生しました（${res.status}）`;
+}
+
+// ---- 表示用の小道具 ----
+const STATUS = {
+  uploaded: "未処理", queued: "順番待ち", transcribing: "文字起こし中",
+  summarizing: "議事録作成中", done: "完了", error: "エラー",
+};
+const BUSY = new Set(["queued", "transcribing", "summarizing"]);
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function fmtDate(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}時間${m}分` : m ? `${m}分${s}秒` : `${s}秒`;
+}
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const p = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(sec / 3600);
+  return (h ? `${h}:${p(Math.floor((sec % 3600) / 60))}` : `${Math.floor(sec / 60)}`) + `:${p(sec % 60)}`;
+}
+function badge(status) {
+  return `<span class="badge s-${esc(status)}">${esc(STATUS[status] || status)}</span>`;
+}
+function stepLine(s) {
+  if (!BUSY.has(s.status)) return "";
+  const step = s.progress?.step ? s.progress.step.replace(/（.*）$/, "") : "";
+  const since = s.progress?.started_at ? `（${fmtDuration((Date.now() - new Date(s.progress.started_at)) / 1000)}経過）` : "";
+  return esc(step) + since;
+}
+function speakersHint(h) {
+  if (!h) return "";
+  if (h.num) return `${h.num}名`;
+  if (h.min || h.max) return `${h.min ?? "?"}〜${h.max ?? "?"}名`;
+  return "";
+}
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+}
+
+// ---- 画面の切り替え（#/ 一覧, #/new 新規, #/s/<id> 詳細）----
+const app = document.getElementById("app");
+let pollTimer = null;
+let viewToken = 0; // 画面を離れた後に古い非同期処理が描画しないための番号
+
+function poll(fn, ms = 3000) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(fn, ms);
+}
+
+function route() {
+  clearTimeout(pollTimer);
+  const token = ++viewToken;
+  const hash = location.hash || "#/";
+  if (hash === "#/new") return renderNew(token);
+  const m = hash.match(/^#\/s\/(.+)$/);
+  if (m) return renderDetail(decodeURIComponent(m[1]), token);
+  return renderList(token);
+}
+window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) route(); });
+
+// ---- 一覧 ----
+async function renderList(token) {
+  let sessions;
+  try {
+    sessions = await api.listSessions();
+  } catch (e) {
+    if (token !== viewToken) return;
+    app.innerHTML = `<header class="bar"><h1>議事録</h1></header><div class="card error-box">${esc(e.message)}</div>`;
+    return poll(() => route(), 5000);
+  }
+  if (token !== viewToken) return;
+
+  const items = sessions.map((s) => `
+    <a class="card" href="#/s/${encodeURIComponent(s.id)}">
+      <div class="row">
+        <span class="title grow">${esc(s.title)}</span>
+        ${badge(s.status)}
+      </div>
+      <div class="row muted">
+        <span>${esc(fmtDate(s.created_at))}</span>
+        ${speakersHint(s.speakers_hint) ? `<span>・${esc(speakersHint(s.speakers_hint))}</span>` : ""}
+        ${s.mode === "two_track" ? "<span>・1対1</span>" : ""}
+        ${stepLine(s) ? `<span>・${stepLine(s)}</span>` : ""}
+      </div>
+    </a>`).join("");
+
+  app.innerHTML = `
+    <header class="bar"><h1>議事録</h1><a class="btn primary" href="#/new">＋ 新規</a></header>
+    ${sessions.length ? `<div class="list">${items}</div>` : `<div class="empty">まだ議事録がありません。<br>「＋ 新規」から音声を送ってください。</div>`}`;
+
+  if (sessions.some((s) => BUSY.has(s.status))) poll(() => renderList(token));
+}
+
+// ---- 新規作成 ----
+function renderNew(token) {
+  app.innerHTML = `
+    <header class="bar"><a class="btn back" href="#/" aria-label="戻る">‹</a><h1>新規作成</h1></header>
+    <form id="new-form" class="card">
+      <div class="field">
+        <label class="lbl" for="file">音声ファイル</label>
+        <input id="file" name="file" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.flac,.ogg,.mp4" required>
+        <div class="muted">iPhone ではボイスメモの「共有 → ファイルに保存」をしておくと選べます。</div>
+      </div>
+      <div class="field">
+        <label class="lbl" for="title">タイトル</label>
+        <input id="title" name="title" type="text" placeholder="例: 定例（空ならファイル名）" maxlength="60">
+      </div>
+      <div class="field">
+        <span class="lbl">参加人数</span>
+        <div class="choices">
+          <label><input type="radio" name="spk" value="auto" checked> 自動</label>
+          <label><input type="radio" name="spk" value="num"> 人数を指定</label>
+          <label><input type="radio" name="spk" value="range"> 範囲で指定</label>
+        </div>
+        <div id="spk-num" hidden><input type="number" name="speakers" min="1" max="30" value="2"> 名</div>
+        <div id="spk-range" hidden>
+          <input type="number" name="min_speakers" min="1" max="30" value="2"> 〜
+          <input type="number" name="max_speakers" min="1" max="30" value="6"> 名
+          <div class="muted">途中で人数が変わる会議向け。</div>
+        </div>
+      </div>
+      <div id="upload-progress" hidden><progress max="1" value="0"></progress><div class="muted">アップロード中…</div></div>
+      <div id="form-error" class="card error-box" hidden></div>
+      <button class="primary" type="submit">送信して議事録を作る</button>
+    </form>`;
+
+  const form = document.getElementById("new-form");
+  const f = form.elements; // form.title はフォーム自身の title 属性になるので elements 経由で取る
+  const toggle = () => {
+    const v = f.spk.value;
+    document.getElementById("spk-num").hidden = v !== "num";
+    document.getElementById("spk-range").hidden = v !== "range";
+  };
+  form.querySelectorAll("input[name=spk]").forEach((r) => r.addEventListener("change", toggle));
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = f.file.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("title", f.title.value.trim());
+    if (f.spk.value === "num") fd.append("speakers", f.speakers.value);
+    if (f.spk.value === "range") {
+      if (+f.min_speakers.value > +f.max_speakers.value) return showError("人数の下限が上限より大きくなっています。");
+      fd.append("min_speakers", f.min_speakers.value);
+      fd.append("max_speakers", f.max_speakers.value);
+    }
+
+    const button = form.querySelector("button[type=submit]");
+    const box = document.getElementById("upload-progress");
+    const bar = box.querySelector("progress");
+    button.disabled = true;
+    box.hidden = false;
+    document.getElementById("form-error").hidden = true;
+    try {
+      const session = await api.upload(fd, (ratio) => { bar.value = ratio; });
+      if (token === viewToken) location.hash = `#/s/${encodeURIComponent(session.id)}`;
+    } catch (err) {
+      showError(err.message);
+      button.disabled = false;
+      box.hidden = true;
+    }
+  });
+
+  function showError(msg) {
+    const el = document.getElementById("form-error");
+    el.textContent = msg;
+    el.hidden = false;
+  }
+}
+
+// ---- 詳細 ----
+const detail = { id: null, tab: "minutes", loaded: false, transcript: null, minutes: null };
+
+async function renderDetail(id, token) {
+  if (detail.id !== id) Object.assign(detail, { id, tab: "minutes", loaded: false, transcript: null, minutes: null });
+  let session;
+  try {
+    session = await api.getSession(id);
+  } catch (e) {
+    if (token !== viewToken) return;
+    app.innerHTML = `<header class="bar"><a class="btn back" href="#/" aria-label="戻る">‹</a><h1>議事録</h1></header>
+      <div class="card error-box">${esc(e.message)}</div>`;
+    return;
+  }
+  if (token !== viewToken) return;
+
+  // 文字起こし・議事録は、処理中でないとき（または初回）に取得する。
+  // 処理中は数秒ごとに再描画するので、前回取得した内容を表示し続け、完了後に取り直す。
+  const busy = BUSY.has(session.status);
+  if (!busy || !detail.loaded) {
+    [detail.transcript, detail.minutes] = await Promise.all([
+      api.getTranscript(id).catch(() => null),
+      api.getMinutes(id).catch(() => null),
+    ]);
+    detail.loaded = true;
+  }
+  if (token !== viewToken) return;
+  const { transcript, minutes } = detail;
+
+  const timings = Object.entries(session.progress?.timings || {});
+  const canRun = !busy;
+  app.innerHTML = `
+    <header class="bar">
+      <a class="btn back" href="#/" aria-label="戻る">‹</a>
+      <h1>${esc(session.title)}</h1>
+      ${badge(session.status)}
+    </header>
+    <div class="muted">
+      ${esc(fmtDate(session.created_at))}
+      ${speakersHint(session.speakers_hint) ? `・${esc(speakersHint(session.speakers_hint))}` : ""}
+      ${session.mode === "two_track" ? "・1対1（2トラック）" : ""}
+    </div>
+    ${busy ? `<div class="card" style="margin-top:12px">${session.status === "queued" ? "順番待ちです。" : `処理中: ${stepLine(session)}`}
+      <div class="muted">長い会議では30分ほどかかります。この画面を閉じても処理は続きます。</div></div>` : ""}
+    ${session.status === "error" ? `<div class="card error-box" style="margin-top:12px">${esc(session.error)}
+      <div class="toolbar" style="margin:10px 0 0">
+        <button data-act="retry">続きから再実行</button>
+        <button data-act="retry-force">最初からやり直す</button>
+      </div></div>` : ""}
+    ${session.status === "uploaded" ? `<div class="toolbar" style="margin-top:12px"><button class="primary" data-act="retry">議事録を作る</button></div>` : ""}
+    ${timings.length ? `<div class="timings">所要時間: ${timings.map(([k, v]) => `${esc(k.replace(/（.*）$/, ""))} ${esc(fmtDuration(v))}`).join(" / ")}</div>` : ""}
+    <nav class="tabs" role="tablist">
+      ${[["minutes", "議事録"], ["transcript", "文字起こし"], ["speakers", "話者名"]].map(([k, label]) =>
+        `<button role="tab" data-tab="${k}" class="${detail.tab === k ? "active" : ""}">${label}</button>`).join("")}
+    </nav>
+    <section id="tab-body"></section>`;
+
+  app.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => {
+    detail.tab = b.dataset.tab;
+    app.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("active", x === b));
+    renderTab();
+  }));
+  app.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      await api.retry(id, b.dataset.act === "retry-force");
+      toast("処理を開始しました");
+      route();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+
+  function renderTab() {
+    const body = document.getElementById("tab-body");
+    if (detail.tab === "minutes") body.innerHTML = minutesTab(minutes, canRun);
+    if (detail.tab === "transcript") body.innerHTML = transcriptTab(transcript, session.speaker_map);
+    if (detail.tab === "speakers") body.innerHTML = speakersTab(transcript, session.speaker_map, canRun);
+    bindTab(body);
+  }
+
+  function bindTab(body) {
+    body.querySelector("[data-copy]")?.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(minutes); toast("コピーしました"); }
+      catch { toast("コピーできませんでした"); }
+    });
+    body.querySelector("[data-download]")?.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([minutes], { type: "text/markdown" }));
+      a.download = `${session.title}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    body.querySelector("[data-regen]")?.addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try { await api.retry(id, false); toast("議事録を作り直しています"); route(); }
+      catch (err) { toast(err.message); e.target.disabled = false; }
+    });
+    body.querySelector("#speaker-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const map = {};
+      e.target.querySelectorAll("input[data-label]").forEach((i) => { map[i.dataset.label] = i.value; });
+      const button = e.target.querySelector("button");
+      button.disabled = true;
+      try {
+        await api.saveSpeakers(id, map);
+        toast("保存しました。議事録を作り直しています");
+        detail.tab = "minutes";
+        route();
+      } catch (err) { toast(err.message); button.disabled = false; }
+    });
+  }
+
+  renderTab();
+  if (busy) poll(() => renderDetail(id, token));
+}
+
+function minutesTab(minutes, canRun) {
+  if (minutes == null) return `<div class="empty">議事録はまだありません。</div>`;
+  return `
+    <div class="toolbar">
+      <button data-copy>コピー</button>
+      <button data-download>ダウンロード</button>
+      ${canRun ? `<button data-regen>作り直す</button>` : ""}
+    </div>
+    <article class="card md">${DOMPurify.sanitize(marked.parse(minutes))}</article>`;
+}
+
+function transcriptTab(transcript, speakerMap) {
+  if (!transcript) return `<div class="empty">文字起こしはまだありません。</div>`;
+  if (!transcript.length) return `<div class="empty">発言が見つかりませんでした。</div>`;
+  return `<div class="card transcript">${transcript.map((u) => `
+    <div class="utt">
+      <span class="who">${esc(speakerMap[u.speaker] || u.speaker)}</span>
+      <span class="time">${fmtClock(u.start)}</span>
+      <span class="text">${esc(u.text)}</span>
+    </div>`).join("")}</div>`;
+}
+
+function speakersTab(transcript, speakerMap, canRun) {
+  if (!transcript) return `<div class="empty">文字起こしが終わると、ここで話者に名前を付けられます。</div>`;
+  // ラベルごとに発言をまとめ、長めの発言を見本として3件出す（誰の声か判断しやすいように）
+  const groups = new Map();
+  for (const u of transcript) {
+    if (!groups.has(u.speaker)) groups.set(u.speaker, []);
+    groups.get(u.speaker).push(u);
+  }
+  const rows = [...groups].map(([label, utts]) => {
+    const samples = [...utts].sort((a, b) => b.text.length - a.text.length).slice(0, 3)
+      .sort((a, b) => a.start - b.start);
+    return `
+      <div class="speaker">
+        <div class="row">
+          <label class="lbl grow" for="spk-${esc(label)}" style="margin:0">${esc(label)}</label>
+          <span class="muted">${utts.length}回発言</span>
+        </div>
+        <input id="spk-${esc(label)}" type="text" data-label="${esc(label)}" value="${esc(speakerMap[label] || "")}" placeholder="名前（空ならラベルのまま）" ${canRun ? "" : "disabled"}>
+        <div class="samples">${samples.map((u) => `<div>${fmtClock(u.start)} ${esc(u.text)}</div>`).join("")}</div>
+      </div>`;
+  }).join("");
+  return `
+    <form id="speaker-form" class="card">
+      <div class="muted">同じ人が複数のラベルに分かれていたら、同じ名前を付けると1人にまとまります。</div>
+      ${rows}
+      <div class="toolbar" style="margin:12px 0 0">
+        <button class="primary" type="submit" ${canRun ? "" : "disabled"}>保存して議事録を作り直す</button>
+      </div>
+    </form>`;
+}
+
+route();
+</script>
 </body>
 </html>

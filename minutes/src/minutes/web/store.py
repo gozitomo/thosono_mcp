@@ -72,6 +72,7 @@ class SessionNotFound(KeyError):
     pass
 
 
+_STAMPED_DIR = re.compile(r"^(?P<stamp>\d{4}-\d{2}-\d{2}_\d{4})(?:_(?P<title>.+))?$")
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
@@ -148,11 +149,18 @@ class LocalStore:
             p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
         )
         mtime = datetime.fromtimestamp(d.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+        # 「2026-12-05_1400_定例」形式ならフォルダ名の日時とタイトルを使う（無ければ更新日時とフォルダ名）
+        created_at, title = mtime, session_id
+        if m := _STAMPED_DIR.match(session_id):
+            created_at = (
+                datetime.strptime(m["stamp"], "%Y-%m-%d_%H%M").astimezone().isoformat(timespec="seconds")
+            )
+            title = m["title"] or session_id
         speakers = d / "speakers.json"
         return Session(
             id=session_id,
-            title=session_id,
-            created_at=mtime,
+            title=title,
+            created_at=created_at,
             source="cli",
             mode="two_track" if two_track else "diarize",
             audio=audio,

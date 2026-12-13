@@ -165,3 +165,16 @@ def test_restart_marks_interrupted_jobs_as_error(tmp_path):
         s = c.get(f"/api/sessions/{interrupted.id}").json()
     assert s["status"] == "error"
     assert "中断" in s["error"]
+
+
+def test_legacy_folders_sorted_by_name_timestamp(tmp_path):
+    # フォルダの更新日時ではなく、名前のタイムスタンプで並ぶ（名前が無いものは更新日時）
+    for name in ("2026-07-27_2213_MTG", "2026-12-05_1358_MTG", "2026-09-14_1927"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "minutes.md").write_text("x")
+    store = LocalStore(tmp_path)
+    sessions = store.list()
+    assert [s.id for s in sessions] == ["2026-12-05_1358_MTG", "2026-09-14_1927", "2026-07-27_2213_MTG"]
+    assert sessions[0].title == "MTG"
+    assert sessions[0].created_at.startswith("2026-12-05T13:58")
+    assert sessions[1].title == "2026-09-14_1927"
