@@ -5,12 +5,21 @@ description = "会議音声の文字起こし・話者分離・議事録生成�
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.135.2",
     "faster-whisper>=1.2.1",
     "google-genai>=1.69.0",
     "numpy>=2.4.6",
+    "python-multipart>=0.0.20",
     "sounddevice>=0.5.6",
     "soundfile>=0.14.0",
+    "uvicorn>=0.42.0",
     "whisperx>=3.8.6",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.0",
 ]
 
 [build-system]

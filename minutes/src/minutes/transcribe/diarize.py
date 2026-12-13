@@ -12,6 +12,7 @@
 import gc
 import json
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -51,8 +52,10 @@ def _get_diarize_model():
 
 
 @contextmanager
-def _log_step(label: str):
-    """処理ステップの開始・終了時刻と所要時間を出力する。"""
+def _log_step(label: str, on_step: Callable[[str], None] | None = None):
+    """処理ステップの開始・終了時刻と所要時間を出力する。on_step があれば開始時に段階名を渡す。"""
+    if on_step is not None:
+        on_step(label)
     start_dt = datetime.now()
     start_perf = time.perf_counter()
     print(f"[{start_dt:%Y-%m-%d %H:%M:%S}] {label} 開始", flush=True)
@@ -91,13 +94,14 @@ def _diarize_track(
     num_speakers: int | None = None,
     min_speakers: int | None = None,
     max_speakers: int | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """1ファイルを文字起こし → アライメント → 話者分離し、segments を返す。"""
     # HF_TOKEN 未設定などは、時間のかかる文字起こしの前に気づけるよう先に読み込む
     diarize_model = _get_diarize_model()
     language = config.WHISPER_LANGUAGE
 
-    with _log_step(f"文字起こし（{config.DIARIZE_WHISPER_MODEL} / {_TRANSCRIBE_DEVICE}）"):
+    with _log_step(f"文字起こし（{config.DIARIZE_WHISPER_MODEL} / {_TRANSCRIBE_DEVICE}）", on_step):
         model = whisperx.load_model(
             config.DIARIZE_WHISPER_MODEL,
             _TRANSCRIBE_DEVICE,
@@ -109,7 +113,7 @@ def _diarize_track(
         del model
     gc.collect()
 
-    with _log_step(f"アライメント（{config.DIARIZE_ALIGN_DEVICE}）"):
+    with _log_step(f"アライメント（{config.DIARIZE_ALIGN_DEVICE}）", on_step):
         model_a, metadata = whisperx.load_align_model(
             language_code=language, device=config.DIARIZE_ALIGN_DEVICE
         )
@@ -124,7 +128,7 @@ def _diarize_track(
         del model_a
     gc.collect()
 
-    with _log_step("話者分離"):
+    with _log_step("話者分離", on_step):
         diarize_segments = diarize_model(
             audio,
             num_speakers=num_speakers,
@@ -141,6 +145,7 @@ def diarize_file(
     num_speakers: int | None = None,
     min_speakers: int | None = None,
     max_speakers: int | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> Path:
     """音声ファイルを処理し、同じフォルダに transcript.json を書き出してそのパスを返す。
 
@@ -152,7 +157,7 @@ def diarize_file(
     if num_speakers is not None and (min_speakers is not None or max_speakers is not None):
         raise ValueError("人数は --speakers か --min-speakers/--max-speakers のどちらかで指定してください。")
 
-    segments = _diarize_track(audio_path, num_speakers, min_speakers, max_speakers)
+    segments = _diarize_track(audio_path, num_speakers, min_speakers, max_speakers, on_step)
     out_path = audio_path.parent / "transcript.json"
     out_path.write_text(
         json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"

@@ -14,7 +14,8 @@ minutes/
   README.md
   docs/            # 引き継ぎ書など
   scripts/         # 動作確認用スクリプト（test_record.py）
-  src/minutes/     # パッケージ本体（capture / transcribe / summarize / config / pipeline）
+  src/minutes/     # パッケージ本体（capture / transcribe / summarize / config / pipeline / web）
+  tests/           # テスト（uv run --package minutes pytest minutes/tests）
   recordings/      # 録音と生成物（.gitignore 済み）
 ```
 
@@ -161,6 +162,21 @@ uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/meeting.
 uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 ```
 同じフォルダに `minutes.md` が生成されます。
+
+---
+
+## Web 画面（開発中）
+
+Mac で API サーバーを起動し、ブラウザから音声のアップロード・進捗確認・話者名の設定・議事録の再生成を行います（画面は開発中。現状は API のみ）。
+長時間の処理が走るので、**エディタから切り離したターミナル**で起動してください。
+
+```bash
+uv run python -m minutes.web            # http://127.0.0.1:8765 （API 一覧は /docs）
+```
+
+- `127.0.0.1` でのみ待ち受けます。アプリ側に認証が無いので、LAN やインターネットへ直接公開しないでください。
+- iPhone から使う場合は Tailscale の `tailscale serve --bg 8765` で、自分の端末（tailnet）にだけ HTTPS で公開します（`tailscale funnel` は使わない）。
+- セッションは `minutes/recordings/<セッション>/` に保存され、状態は同じフォルダの `job.json` に記録されます。CLI で作ったフォルダも一覧に表示されます。
 
 ---
 

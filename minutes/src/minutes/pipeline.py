@@ -20,9 +20,14 @@
 """
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 from minutes import config
+
+# 進捗の通知先: (status, step) を受け取る。status は "transcribing" / "summarizing"、
+# step は段階名（"文字起こし" など。無ければ None）。Web 画面のワーカーが使う。
+ProgressCallback = Callable[[str, str | None], None]
 
 TWO_TRACK_FILES = ("self.wav", "others.wav")
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
@@ -65,8 +70,14 @@ def run(
     force: bool = False,
     min_speakers: int | None = None,
     max_speakers: int | None = None,
+    on_progress: ProgressCallback | None = None,
 ) -> Path:
     """音声ファイルまたは会議フォルダを議事録まで通す。生成した minutes.md のパスを返す。"""
+
+    def notify(status: str, step: str | None = None) -> None:
+        if on_progress is not None:
+            on_progress(status, step)
+
     session_dir, mode, audio_path = _resolve_input(Path(path))
     transcript_path = session_dir / "transcript.json"
     print(f"=== 処理対象: {session_dir}（{mode}） ===", flush=True)
@@ -77,14 +88,23 @@ def run(
         # whisperx は重く HF_TOKEN も要るので、使うときだけ読み込む
         from minutes.transcribe.diarize import diarize_file
 
-        diarize_file(audio_path, num_speakers, min_speakers, max_speakers)
+        notify("transcribing")
+        diarize_file(
+            audio_path,
+            num_speakers,
+            min_speakers,
+            max_speakers,
+            on_step=lambda step: notify("transcribing", step),
+        )
     else:
         from minutes.transcribe.stt import transcribe_session
 
+        notify("transcribing", "文字起こし")
         transcribe_session(session_dir)
 
     from minutes.summarize.gemini import summarize_session
 
+    notify("summarizing", "議事録生成")
     minutes_path = summarize_session(session_dir)
     print("=== 完了 ===")
     return minutes_path

@@ -106,6 +106,9 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
 5. **ハルシネーション対策**: 聞き取れない区間で同じ句が延々と繰り返される（例: 「…?」×数十回）。長すぎる `text` や繰り返しを検出して除外/`（聞き取り不能）` にする後処理。
 6. 話者分離と文字起こしの**並列化**（話者分離がGPU、文字起こしがCPUなので可能。現在の効果は約5.7分分で小さめ）。
 7. **Web 画面（A）**: 計画書のステップ 1〜5（ジョブ基盤と API → UI → Tailscale で iPhone → ブラウザ録音 → Mac 2トラック録音の画面操作）。
+   - ステップ1（ジョブ基盤と API）は 2026-12-13 実装済み: `minutes/src/minutes/web/`（`store.py` = JobStore/BlobStore のローカル実装、`worker.py` = 1件ずつ処理するワーカー、`app.py` = API）。起動は `uv run python -m minutes.web`。テストは `uv run --package minutes pytest minutes/tests`。
+   - `pipeline.run(on_progress=...)` / `diarize_file(on_step=...)` で段階ごとの進捗を受け取れる。
+   - 次はステップ2（画面）。
 8. クラウド基盤への移行（B）（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。
 
 ## 8. 既知の問題・注意
