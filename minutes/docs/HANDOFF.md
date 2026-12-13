@@ -38,7 +38,7 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
   uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/<音声>.m4a --speakers <人数> 2>&1 | tee diarize.log
 ```
 - `transcript.json` が音声と同じフォルダに出る。
-- `--speakers` は**固定人数**。既定は 2（対面で3人以上のとき指定を忘れると2人にまとめられる）。人数が途中で変わる会議は `min_speakers/max_speakers` の範囲指定が望ましい（未実装）。
+- `--speakers` は**固定人数**。人数が途中で変わる会議は `--min-speakers` / `--max-speakers` で範囲指定。どれも省略すると自動推定（2026-12-13 に既定の 2 人をやめた）。
 
 ### 議事録化だけ
 ```bash
@@ -50,7 +50,7 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
   uv run python -m minutes.pipeline minutes/recordings/<会議>/<音声>.m4a --speakers <人数> 2>&1 | tee pipeline.log
 ```
 - `transcript.json` があれば文字起こしを省略する（`--force` でやり直し）。`speakers.json` を書いてから再実行すれば議事録だけ作り直せる。
-- `pipeline` の `--speakers` は省略時に自動推定（`diarize` 単体の CLI は既定 2 のまま）。
+- 人数の指定（`--speakers` / `--min-speakers` / `--max-speakers`）は `diarize` 単体と同じ。
 
 ## 4. 性能（M4 MacBook Air / 90分の会議）
 
@@ -97,10 +97,8 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
    - whisperx の `align` / `assign_word_speakers` に渡せる形（`segments` の `text/start/end`）へ変換する想定（要検証）。
    - 他に `large-v3-turbo` / `medium`、`batch_size` 増。日本語精度は同じ音声で聴き比べる。
 3. ~~`pipeline.py` の整理~~（2026-12-13 対応済み）: 入力から方式を判定して `run()` 1関数で minutes.md まで通す。`stt.transcribe_session` は音声が無ければ空の `transcript.json` を書かずにエラーにする。
-4. **`diarize.py` の整理**:
-   - モジュール先頭の `HF_TOKEN` 未設定チェックが import 時に `SystemExit` を起こす（関数内へ移す）。
-   - `audio_path` を `str()` で渡す。モデル名・言語を `config`（`WHISPER_MODEL` 等）に寄せる。`device` 定数の整理（アライメントも `mps` を試す余地）。
-   - `--min-speakers / --max-speakers` を追加（人数が途中で増える会議向け）。
+4. ~~`diarize.py` の整理~~（2026-12-13 対応済み）: HF_TOKEN チェックを関数内へ（`hf auth login` の保存トークンも可、文字起こし前に確認）。モデル・バッチ・デバイスを `config`（`MINUTES_DIARIZE_*`）へ。`--min-speakers / --max-speakers` 追加。
+   - 残: アライメントを `mps` にする検証（`MINUTES_DIARIZE_ALIGN_DEVICE=mps` で試せる）。
 5. **ハルシネーション対策**: 聞き取れない区間で同じ句が延々と繰り返される（例: 「…?」×数十回）。長すぎる `text` や繰り返しを検出して除外/`（聞き取り不能）` にする後処理。
 6. 話者分離と文字起こしの**並列化**（話者分離がGPU、文字起こしがCPUなので可能。現在の効果は約5.7分分で小さめ）。
 7. クラウド基盤の構築（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。

@@ -1,31 +1,51 @@
-from contextlib import contextmanager
-from datetime import datetime
+"""【会議後】録音ファイル（.m4a など）を whisperx で文字起こし＋話者分離し、transcript.json を書き出す。
+
+処理: 文字起こし（faster-whisper）→ アライメント → 話者分離（pyannote）
+話者ラベルは登場順に speaker_1, speaker_2, ... へ付け替える。名前への置き換えは
+会議フォルダの speakers.json（summarize/gemini.py）で行う。
+
+使い方:
+    python -m minutes.transcribe.diarize minutes/recordings/<会議>/meeting.m4a --speakers 7
+    python -m minutes.transcribe.diarize <音声> --min-speakers 5 --max-speakers 9
+"""
+
 import gc
 import json
-from pathlib import Path
 import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+import torch
 import whisperx
 import whisperx.diarize
+from huggingface_hub import get_token
 
 from minutes import config
 
-# 1. 設定
-device = "cpu"
-batch_size = 4
-compute_type = "int8"
-model_name = "large-v2"
+# 文字起こしは faster-whisper（CTranslate2）が Metal 非対応のため CPU 固定
+_TRANSCRIBE_DEVICE = "cpu"
 
 _diarize_model = None
 
-if config.HF_TOKEN == None:
-    raise SystemExit("HF_TOKEN が未設定です。.env に追記してください。")
+
+def _diarize_device() -> str:
+    """話者分離のデバイス。MPS 指定でも使えない環境では CPU に落とす。"""
+    if config.DIARIZE_DEVICE == "mps" and not torch.backends.mps.is_available():
+        print("警告: MPS が使えないため話者分離を CPU で実行します。", flush=True)
+        return "cpu"
+    return config.DIARIZE_DEVICE
 
 
 def _get_diarize_model():
     global _diarize_model
     if _diarize_model is None:
+        # .env / 環境変数の HF_TOKEN を優先し、無ければ `hf auth login` で保存したトークンを使う
+        token = config.HF_TOKEN or get_token()
+        if not token:
+            raise RuntimeError("HF_TOKEN が未設定です。.env に追記するか `hf auth login` してください。")
         _diarize_model = whisperx.diarize.DiarizationPipeline(
-            token=config.HF_TOKEN, device="mps"
+            token=token, device=_diarize_device()
         )
     return _diarize_model
 
@@ -35,60 +55,27 @@ def _log_step(label: str):
     """処理ステップの開始・終了時刻と所要時間を出力する。"""
     start_dt = datetime.now()
     start_perf = time.perf_counter()
-    print(f"[{start_dt.strftime('%Y-%m-%d %H:%M:%S')}] {label} 開始", flush=True)
+    print(f"[{start_dt:%Y-%m-%d %H:%M:%S}] {label} 開始", flush=True)
     yield
-    end_dt = datetime.now()
     elapsed = time.perf_counter() - start_perf
     print(
-        f"[{end_dt.strftime('%Y-%m-%d %H:%M:%S')}] {label} 終了（所要時間: {elapsed:.1f}秒）",
+        f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {label} 終了（所要時間: {elapsed:.1f}秒）",
         flush=True,
     )
 
 
-def _diarize_track(audio_path: Path, num_speakers: int | None = None) -> list[dict]:
-    """1トラックを文字起こしし->アラインメント->話者分離し、segmentsを返す。"""
-    # 2. 文字起こし
-    with _log_step("文字起こし (M4 CPU)"):
-        model = whisperx.load_model(
-            model_name, device, compute_type=compute_type, language="ja"
-        )
-        audio = whisperx.load_audio(audio_path)
-        result = model.transcribe(audio, batch_size=batch_size)
-
-    gc.collect()
-
-    # 3. アライメント（位置合わせ）
-    with _log_step("アライメント"):
-        model_a, metadata = whisperx.load_align_model(language_code="ja", device=device)
-        result = whisperx.align(
-            result["segments"],
-            model_a,
-            metadata,
-            audio,
-            device,
-            return_char_alignments=False,
-        )
-
-    gc.collect()
-
-    # 4. 話者分離
-    with _log_step("話者分離"):
-        diarize_model = _get_diarize_model()
-        diarize_segments = diarize_model(audio, num_speakers=num_speakers)
-        result = whisperx.assign_word_speakers(diarize_segments, result)
-
-    # SPEAKER_XX を speaker_1, speaker_2... に付け替える（登場順）
+def _relabel(segments: list[dict]) -> list[dict]:
+    """SPEAKER_XX を登場順に speaker_1, speaker_2... へ付け替え、空のセグメントを除く。"""
     labels: dict[str, str] = {}
-    segments = []
-    for seg in result["segments"]:
+    out = []
+    for seg in segments:
         text = seg.get("text", "").strip()
-        # テキストが空のセグメントはスキップする
         if not text:
             continue
         raw = seg.get("speaker", "UNKNOWN")
         if raw not in labels:
             labels[raw] = f"speaker_{len(labels) + 1}"
-        segments.append(
+        out.append(
             {
                 "speaker": labels[raw],
                 "start": round(seg["start"], 2),
@@ -96,27 +83,96 @@ def _diarize_track(audio_path: Path, num_speakers: int | None = None) -> list[di
                 "text": text,
             }
         )
-    return segments
+    return out
 
 
-def diarize_file(audio_path: Path, num_speakers: int | None = None):
+def _diarize_track(
+    audio_path: Path,
+    num_speakers: int | None = None,
+    min_speakers: int | None = None,
+    max_speakers: int | None = None,
+) -> list[dict]:
+    """1ファイルを文字起こし → アライメント → 話者分離し、segments を返す。"""
+    # HF_TOKEN 未設定などは、時間のかかる文字起こしの前に気づけるよう先に読み込む
+    diarize_model = _get_diarize_model()
+    language = config.WHISPER_LANGUAGE
 
+    with _log_step(f"文字起こし（{config.DIARIZE_WHISPER_MODEL} / {_TRANSCRIBE_DEVICE}）"):
+        model = whisperx.load_model(
+            config.DIARIZE_WHISPER_MODEL,
+            _TRANSCRIBE_DEVICE,
+            compute_type=config.WHISPER_COMPUTE_TYPE,
+            language=language,
+        )
+        audio = whisperx.load_audio(str(audio_path))
+        result = model.transcribe(audio, batch_size=config.DIARIZE_BATCH_SIZE)
+        del model
+    gc.collect()
+
+    with _log_step(f"アライメント（{config.DIARIZE_ALIGN_DEVICE}）"):
+        model_a, metadata = whisperx.load_align_model(
+            language_code=language, device=config.DIARIZE_ALIGN_DEVICE
+        )
+        result = whisperx.align(
+            result["segments"],
+            model_a,
+            metadata,
+            audio,
+            config.DIARIZE_ALIGN_DEVICE,
+            return_char_alignments=False,
+        )
+        del model_a
+    gc.collect()
+
+    with _log_step("話者分離"):
+        diarize_segments = diarize_model(
+            audio,
+            num_speakers=num_speakers,
+            min_speakers=min_speakers,
+            max_speakers=max_speakers,
+        )
+        result = whisperx.assign_word_speakers(diarize_segments, result)
+
+    return _relabel(result["segments"])
+
+
+def diarize_file(
+    audio_path: Path,
+    num_speakers: int | None = None,
+    min_speakers: int | None = None,
+    max_speakers: int | None = None,
+) -> Path:
+    """音声ファイルを処理し、同じフォルダに transcript.json を書き出してそのパスを返す。
+
+    人数は num_speakers（固定）か min/max_speakers（範囲）で指定する。どれも無ければ自動推定。
+    """
     audio_path = Path(audio_path)
-    segments = _diarize_track(audio_path, num_speakers)
+    if not audio_path.is_file():
+        raise FileNotFoundError(f"{audio_path} が見つかりません。")
+    if num_speakers is not None and (min_speakers is not None or max_speakers is not None):
+        raise ValueError("人数は --speakers か --min-speakers/--max-speakers のどちらかで指定してください。")
+
+    segments = _diarize_track(audio_path, num_speakers, min_speakers, max_speakers)
     out_path = audio_path.parent / "transcript.json"
     out_path.write_text(
         json.dumps(segments, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"完了: {out_path}（{len(segments)}セグメント）")
+    print(f"完了: {out_path}（{len(segments)}セグメント）", flush=True)
     return out_path
 
 
-if __name__ == "__main__":
+def main() -> None:
     import argparse
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument("audio", type=Path, help="音声ファイル（m4aなど）")
-    parser.add_argument("--speakers", type=int, default=2, help="参加者数（標準2名）")
+    parser = argparse.ArgumentParser(description="音声ファイルの文字起こし＋話者分離")
+    parser.add_argument("audio", type=Path, help="音声ファイル（m4a など）")
+    parser.add_argument("--speakers", type=int, default=None, help="参加人数（固定）。省略時は自動推定")
+    parser.add_argument("--min-speakers", type=int, default=None, help="参加人数の下限（途中で人数が変わる会議向け）")
+    parser.add_argument("--max-speakers", type=int, default=None, help="参加人数の上限")
     args = parser.parse_args()
 
-    diarize_file(args.audio, args.speakers)
+    diarize_file(args.audio, args.speakers, args.min_speakers, args.max_speakers)
+
+
+if __name__ == "__main__":
+    main()

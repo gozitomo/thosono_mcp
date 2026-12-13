@@ -81,15 +81,19 @@ uv run python -m minutes.capture.recorder --list
 
 ```env
 GEMINI_API_KEY="your_gemini_api_key"
-HF_TOKEN="your_huggingface_token"            # diarize.py を使う場合は必須
+HF_TOKEN="your_huggingface_token"            # 話者分離で必須（`hf auth login` 済みなら省略可）
 ```
 
 その他、`minutes/src/minutes/config.py` では以下の環境変数で上書きできます：
 - `MINUTES_MIC_DEVICE`（既定: OS既定入力）
 - `MINUTES_SYSTEM_AUDIO_DEVICE`（既定: `BlackHole 2ch`）
-- `MINUTES_WHISPER_MODEL`（既定: `large-v3`）※`diarize.py` 内は現在 `large-v2` を使用
+- `MINUTES_WHISPER_MODEL`（既定: `large-v3`）2トラック方式（`stt.py`）のモデル
 - `MINUTES_WHISPER_LANGUAGE`（既定: `ja`）
 - `MINUTES_WHISPER_COMPUTE_TYPE`（既定: `int8`）
+- `MINUTES_DIARIZE_WHISPER_MODEL`（既定: `large-v2`）話者分離方式（`diarize.py`）のモデル
+- `MINUTES_DIARIZE_BATCH_SIZE`（既定: `4`）
+- `MINUTES_DIARIZE_ALIGN_DEVICE`（既定: `cpu`）アライメントのデバイス
+- `MINUTES_DIARIZE_DEVICE`（既定: `mps`）話者分離のデバイス（MPS が使えなければ CPU に自動で切り替え）
 - `MINUTES_GEMINI_MODEL`（既定: `gemini-3.8-flash`）
 
 ---
@@ -122,7 +126,8 @@ uv run python -m minutes.pipeline minutes/recordings/2026-07-26_1430_打合せ
 ```bash
 uv run python -m minutes.pipeline minutes/recordings/<会議>/meeting.m4a --speakers 7
 ```
-同じフォルダに `transcript.json` と `minutes.md` が生成されます。`--speakers` を省略すると人数は自動推定です。
+同じフォルダに `transcript.json` と `minutes.md` が生成されます。
+人数は `--speakers`（固定）か、途中で人数が変わる会議なら `--min-speakers` / `--max-speakers`（範囲）で指定します。どちらも省略すると自動推定です。
 フォルダを渡した場合は、`self.wav` / `others.wav` があれば A の2トラック方式、音声ファイルが1つだけなら話者分離で処理します。
 
 `transcript.json` が既にあれば文字起こしは省略されます（やり直すときは `--force`）。
@@ -131,7 +136,7 @@ uv run python -m minutes.pipeline minutes/recordings/<会議>/meeting.m4a --spea
 以下は各段階を個別に実行する手順です。
 
 #### 1. 文字起こし ＋ 話者分離
-`--speakers` に参加人数を指定して `minutes.transcribe.diarize` を実行します（各ステップの開始・終了時刻と所要時間が出力されます）：
+`minutes.transcribe.diarize` を実行します。人数の指定は一括実行と同じです（各ステップの開始・終了時刻と所要時間が出力されます）：
 ```bash
 uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/meeting.m4a --speakers 7
 ```

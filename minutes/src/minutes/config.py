@@ -57,6 +57,15 @@ WHISPER_LANGUAGE = os.getenv("MINUTES_WHISPER_LANGUAGE", "ja")
 # CPU: "int8" が無難 / Apple Silicon GPUは faster-whisper 未対応なのでCPU前提
 WHISPER_COMPUTE_TYPE = os.getenv("MINUTES_WHISPER_COMPUTE_TYPE", "int8")
 
+# --- 話者分離つき文字起こし（whisperx / diarize.py） ---
+# 言語と compute_type は上の WHISPER_LANGUAGE / WHISPER_COMPUTE_TYPE を共用する
+DIARIZE_WHISPER_MODEL = os.getenv("MINUTES_DIARIZE_WHISPER_MODEL", "large-v2")
+DIARIZE_BATCH_SIZE = int(os.getenv("MINUTES_DIARIZE_BATCH_SIZE", "4"))
+# 文字起こしは faster-whisper（CTranslate2）が Metal 非対応のため CPU 固定。
+# アライメントは CPU、話者分離（pyannote）は MPS（Apple Silicon GPU）が既定。
+DIARIZE_ALIGN_DEVICE = os.getenv("MINUTES_DIARIZE_ALIGN_DEVICE", "cpu")
+DIARIZE_DEVICE = os.getenv("MINUTES_DIARIZE_DEVICE", "mps")
+
 # --- Gemini ---
 GEMINI_MODEL = os.getenv("MINUTES_GEMINI_MODEL", "gemini-3.8-flash")
 # APIキーは google-genai が GEMINI_API_KEY / GOOGLE_API_KEY を自動参照する

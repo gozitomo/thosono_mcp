@@ -60,7 +60,11 @@ def _resolve_input(path: Path) -> tuple[Path, str, Path | None]:
 
 
 def run(
-    path: Path, num_speakers: int | None = None, force: bool = False
+    path: Path,
+    num_speakers: int | None = None,
+    force: bool = False,
+    min_speakers: int | None = None,
+    max_speakers: int | None = None,
 ) -> Path:
     """音声ファイルまたは会議フォルダを議事録まで通す。生成した minutes.md のパスを返す。"""
     session_dir, mode, audio_path = _resolve_input(Path(path))
@@ -73,7 +77,7 @@ def run(
         # whisperx は重く HF_TOKEN も要るので、使うときだけ読み込む
         from minutes.transcribe.diarize import diarize_file
 
-        diarize_file(audio_path, num_speakers)
+        diarize_file(audio_path, num_speakers, min_speakers, max_speakers)
     else:
         from minutes.transcribe.stt import transcribe_session
 
@@ -101,6 +105,8 @@ def main() -> None:
         default=None,
         help="参加人数（話者分離のときのみ。省略時は自動推定）",
     )
+    parser.add_argument("--min-speakers", type=int, default=None, help="参加人数の下限（話者分離のときのみ）")
+    parser.add_argument("--max-speakers", type=int, default=None, help="参加人数の上限（話者分離のときのみ）")
     parser.add_argument(
         "--force",
         action="store_true",
@@ -108,7 +114,13 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    run(args.path or _latest_session(), num_speakers=args.speakers, force=args.force)
+    run(
+        args.path or _latest_session(),
+        num_speakers=args.speakers,
+        force=args.force,
+        min_speakers=args.min_speakers,
+        max_speakers=args.max_speakers,
+    )
 
 
 if __name__ == "__main__":
