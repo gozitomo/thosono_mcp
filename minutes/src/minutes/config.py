@@ -12,7 +12,6 @@ PACKAGE_DIR = Path(__file__).resolve().parent  # minutes/src/minutes
 MINUTES_DIR = PACKAGE_DIR.parents[1]  # minutes/
 PROJECT_ROOT = MINUTES_DIR.parent  # リポジトリ直下（.env の置き場所）
 RECORDINGS_DIR = MINUTES_DIR / "recordings"
-SPEAKERS_JSON = MINUTES_DIR / "speakers.json"
 
 
 def _load_dotenv() -> None:

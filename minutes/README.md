@@ -38,7 +38,7 @@ minutes/
 録音音声（例: meeting.m4a）
   → WhisperX で文字起こし ＋ アライメント ＋ pyannote 話者分離（src/minutes/transcribe/diarize.py）
   → speaker_1, speaker_2, ... ラベル付き transcript.json
-  →（任意）minutes/speakers.json または transcript.json で話者名を設定
+  →（任意）会議フォルダの speakers.json で話者名を設定
   → Gemini で発言者付きの議事録を生成（src/minutes/summarize/gemini.py）→ minutes.md
 ```
 
@@ -126,8 +126,11 @@ uv run python -m minutes.transcribe.diarize minutes/recordings/<会議>/meeting.
 同じフォルダに、`speaker_1`, `speaker_2`, ... が割り当てられた `transcript.json` が生成されます。
 
 #### 2. 話者名の設定（任意）
-`minutes/speakers.json` を作成して話者ラベルと実名を対応付けるか、`transcript.json` 内の `"speaker"` を直接実名に書き換えます。
-（`minutes/speakers.json` が無い場合は `{"self": "自分", "other": "相手"}` が既定値として使われます。）
+会議フォルダ（`transcript.json` と同じ場所、例: `minutes/recordings/<会議>/speakers.json`）に、話者ラベルと実名の対応を書きます。
+- 書かなかったラベルは `speaker_N` のまま議事録に載ります。ファイルが無ければ全員ラベルのままです。
+- 話者分離で1人が複数ラベルに分かれた場合は、両方に同じ名前を書けばまとまります。
+- 1対1の2トラック録音では `{"self": "自分", "other": "田中"}` のように書きます。
+- `recordings/` は `.gitignore` 済みなので、実名はコミットされません。
 
 ```json
 {

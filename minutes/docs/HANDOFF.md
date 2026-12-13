@@ -85,9 +85,7 @@ uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 
 ## 7. 未実装・TODO（優先順）
 
-1. **会議ごとの話者名対応**: `gemini.py` の `_load_speaker_map()` は `config.SPEAKERS_JSON`（`minutes/speakers.json`）を読む作りのまま。
-   - `minutes/speakers.json` は削除済み（実名を載せないため）。**このままだと `speaker_N` が名前に置換されない**（既定の `self/other` になる）。
-   - 対応: `recordings/<会議>/speakers.json` を優先して読み、無ければ既定値。`config.SPEAKERS_JSON` は削除。README も更新。
+1. ~~会議ごとの話者名対応~~（2026-12-13 対応済み）: `gemini.py` は `recordings/<会議>/speakers.json` を読む。無い・書かれていないラベルは `speaker_N` のまま。参加者は登場順。
    - 将来は画面で入力 → Firestore のジョブドキュメント `speakerMap` に保存。
 2. **文字起こしの高速化**（次に着手予定）: `mlx-whisper`（Metal）への置き換えを試す。
    - whisperx の `align` / `assign_word_speakers` に渡せる形（`segments` の `text/start/end`）へ変換する想定（要検証）。

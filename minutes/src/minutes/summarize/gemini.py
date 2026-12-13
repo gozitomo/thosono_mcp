@@ -1,7 +1,8 @@
 """【会議後】話者ラベル付きの文字起こしを Gemini に渡して議事録(minutes.md)を生成する。
 
-speakers.json で "self"/"other" を実名やメールに置き換えてから渡すので、
-議事録には実際の発言者名が載る。
+会議フォルダ（recordings/<会議>/）に speakers.json があれば、話者ラベル
+（"speaker_1" や "self"/"other"）を実名に置き換えてから渡すので、議事録には実際の発言者名が載る。
+対応が書かれていないラベルはそのまま使う。
 """
 
 import json
@@ -39,19 +40,25 @@ _PROMPT = """あなたは優秀な議事録作成者です。
 """
 
 
-def _load_speaker_map() -> dict:
-    """speakers.json（発言者ラベル→表示名の対応表）を読む。無ければ既定値。"""
-    if config.SPEAKERS_JSON.exists():
-        return json.loads(config.SPEAKERS_JSON.read_text(encoding="utf-8"))
-    return {"self": "自分", "other": "相手"}
+def _load_speaker_map(session_dir: Path) -> dict[str, str]:
+    """会議フォルダの speakers.json（話者ラベル→表示名）を読む。無ければ空（ラベルをそのまま使う）。"""
+    path = session_dir / "speakers.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {}
 
 
-def _format_conversation(segments: list[dict], speaker_map: dict) -> str:
-    lines = []
-    for seg in segments:
-        name = speaker_map.get(seg["speaker"], seg["speaker"])
-        lines.append(f"{name}: {seg['text']}")
-    return "\n".join(lines)
+def _speaker_name(seg: dict, speaker_map: dict[str, str]) -> str:
+    return speaker_map.get(seg["speaker"], seg["speaker"])
+
+
+def _participants(segments: list[dict], speaker_map: dict[str, str]) -> list[str]:
+    """文字起こしに登場する発言者名を登場順・重複なしで返す。"""
+    return list(dict.fromkeys(_speaker_name(seg, speaker_map) for seg in segments))
+
+
+def _format_conversation(segments: list[dict], speaker_map: dict[str, str]) -> str:
+    return "\n".join(f"{_speaker_name(seg, speaker_map)}: {seg['text']}" for seg in segments)
 
 
 def summarize_session(session_dir: Path) -> Path:
@@ -64,8 +71,8 @@ def summarize_session(session_dir: Path) -> Path:
         )
 
     segments = json.loads(transcript_path.read_text(encoding="utf-8"))
-    speaker_map = _load_speaker_map()
-    participants = "、".join(sorted(set(speaker_map.values())))
+    speaker_map = _load_speaker_map(session_dir)
+    participants = "、".join(_participants(segments, speaker_map))
     conversation = _format_conversation(segments, speaker_map)
 
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
