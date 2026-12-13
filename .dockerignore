@@ -1,0 +1,11 @@
+# 秘密情報・ローカル環境
+.env
+.venv/
+.claude/
+.git/
+**/__pycache__/
+
+# 議事録パイプラインは Bot のイメージに不要（録音などの個人データも含むため除外）
+minutes/
+!minutes/pyproject.toml
+!minutes/README.md
