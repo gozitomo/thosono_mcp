@@ -55,6 +55,10 @@ def transcribe_session(session_dir: Path) -> Path:
         (session_dir / "others.wav", "other"),
     ]
 
+    if not any(wav_path.exists() for wav_path, _ in tracks):
+        # 空の transcript.json で既存の結果を上書きしないよう、書き出す前に止める
+        raise FileNotFoundError(f"{session_dir} に self.wav / others.wav がありません。")
+
     segments: list[dict] = []
     for wav_path, speaker in tracks:
         if not wav_path.exists():

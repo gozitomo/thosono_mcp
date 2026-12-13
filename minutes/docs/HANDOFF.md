@@ -22,7 +22,7 @@
 | `minutes/src/minutes/transcribe/stt.py` | 旧: faster-whisper で `self.wav` / `others.wav` を文字起こし（1対1オンライン用） |
 | `minutes/src/minutes/summarize/gemini.py` | `transcript.json` → `minutes.md`（Gemini）。プロンプトは話者帰属を重視 |
 | `minutes/src/minutes/capture/recorder.py` | PC録音（BlackHole + マイクの2トラック） |
-| `minutes/src/minutes/pipeline.py` | 一括実行。**対面（diarize）には未対応・要修正（後述）** |
+| `minutes/src/minutes/pipeline.py` | 一括実行。音声ファイル／フォルダから方式（diarize / 2トラック）を判定して minutes.md まで通す |
 | `minutes/src/minutes/config.py` | 設定。`.env` を自前パーサで読む |
 | `minutes/recordings/` | 録音と生成物（`.gitignore` 済み。コミットしない） |
 
@@ -44,7 +44,13 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
 ```bash
 uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 ```
-**`python -m minutes.pipeline` は使わない**（`transcribe_session` が音声ファイル無しで空の `transcript.json` を書き、話者分離の結果を上書きする）。
+### 一括（音声 → minutes.md）
+```bash
+HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
+  uv run python -m minutes.pipeline minutes/recordings/<会議>/<音声>.m4a --speakers <人数> 2>&1 | tee pipeline.log
+```
+- `transcript.json` があれば文字起こしを省略する（`--force` でやり直し）。`speakers.json` を書いてから再実行すれば議事録だけ作り直せる。
+- `pipeline` の `--speakers` は省略時に自動推定（`diarize` 単体の CLI は既定 2 のまま）。
 
 ## 4. 性能（M4 MacBook Air / 90分の会議）
 
@@ -90,7 +96,7 @@ uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 2. **文字起こしの高速化**（次に着手予定）: `mlx-whisper`（Metal）への置き換えを試す。
    - whisperx の `align` / `assign_word_speakers` に渡せる形（`segments` の `text/start/end`）へ変換する想定（要検証）。
    - 他に `large-v3-turbo` / `medium`、`batch_size` 増。日本語精度は同じ音声で聴き比べる。
-3. **`pipeline.py` の整理**: 「音声ファイル → minutes.md」を1関数に。`main()` の `add_argument(..., diarize=False)` は無効な引数（確認時点）。
+3. ~~`pipeline.py` の整理~~（2026-12-13 対応済み）: 入力から方式を判定して `run()` 1関数で minutes.md まで通す。`stt.transcribe_session` は音声が無ければ空の `transcript.json` を書かずにエラーにする。
 4. **`diarize.py` の整理**:
    - モジュール先頭の `HF_TOKEN` 未設定チェックが import 時に `SystemExit` を起こす（関数内へ移す）。
    - `audio_path` を `str()` で渡す。モデル名・言語を `config`（`WHISPER_MODEL` 等）に寄せる。`device` 定数の整理（アライメントも `mps` を試す余地）。

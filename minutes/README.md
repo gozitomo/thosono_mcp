@@ -118,6 +118,18 @@ uv run python -m minutes.pipeline minutes/recordings/2026-07-26_1430_打合せ
 
 ### B. 複数人会議・録音済み音声（`.m4a` 等）を議事録化する
 
+#### 一括で実行する
+```bash
+uv run python -m minutes.pipeline minutes/recordings/<会議>/meeting.m4a --speakers 7
+```
+同じフォルダに `transcript.json` と `minutes.md` が生成されます。`--speakers` を省略すると人数は自動推定です。
+フォルダを渡した場合は、`self.wav` / `others.wav` があれば A の2トラック方式、音声ファイルが1つだけなら話者分離で処理します。
+
+`transcript.json` が既にあれば文字起こしは省略されます（やり直すときは `--force`）。
+そのため、**一度実行 → `transcript.json` を見て `speakers.json` を書く → もう一度実行**すると、時間のかかる話者分離をやり直さずに名前入りの議事録を作り直せます。
+
+以下は各段階を個別に実行する手順です。
+
 #### 1. 文字起こし ＋ 話者分離
 `--speakers` に参加人数を指定して `minutes.transcribe.diarize` を実行します（各ステップの開始・終了時刻と所要時間が出力されます）：
 ```bash

@@ -1,19 +1,31 @@
-"""録音済みフォルダを一括処理する: 文字起こし → 議事録生成。
+"""音声 → 文字起こし → 議事録（minutes.md）を1コマンドで通す。
+
+入力の種類で文字起こしの方式を切り替える:
+  - 音声ファイル（.m4a など）       → 話者分離つき（diarize）
+  - self.wav / others.wav があるフォルダ → 1対1の2トラック方式（stt）
+  - 音声ファイルが1つだけあるフォルダ   → 話者分離つき（diarize）
+
+会議フォルダに transcript.json が既にあれば文字起こしは飛ばして議事録化だけ行う
+（話者分離は時間がかかるため）。やり直すときは --force を付ける。
 
 使い方:
-    # 最新の録音フォルダを自動で処理
+    # 最新の録音フォルダを処理
     python -m minutes.pipeline
 
-    # フォルダを指定して処理
-    python -m minutes.pipeline recordings/2026-07-26_1430_打合せ
+    # 音声ファイルを指定（同じフォルダに transcript.json と minutes.md ができる）
+    python -m minutes.pipeline minutes/recordings/<会議>/meeting.m4a --speakers 7
+
+    # フォルダを指定
+    python -m minutes.pipeline minutes/recordings/2026-07-26_1430_打合せ
 """
 
 import argparse
 from pathlib import Path
 
 from minutes import config
-from minutes.summarize.gemini import summarize_session
-from minutes.transcribe.stt import transcribe_session
+
+TWO_TRACK_FILES = ("self.wav", "others.wav")
+AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".mp4"}
 
 
 def _latest_session() -> Path:
@@ -24,34 +36,79 @@ def _latest_session() -> Path:
     return max(dirs, key=lambda p: p.stat().st_mtime)
 
 
-def run(session_dir: Path) -> Path:
-    """1セッションを文字起こし→議事録まで通す。生成した minutes.md のパスを返す。"""
-    session_dir = Path(session_dir)
-    print(f"=== 処理対象: {session_dir} ===")
-    transcribe_session(session_dir)
+def _resolve_input(path: Path) -> tuple[Path, str, Path | None]:
+    """入力パスから (会議フォルダ, 方式 "diarize"/"two_track", 音声ファイル) を決める。"""
+    if path.is_file():
+        return path.parent, "diarize", path
+    if not path.is_dir():
+        raise FileNotFoundError(f"{path} が見つかりません。")
+
+    if any((path / name).exists() for name in TWO_TRACK_FILES):
+        return path, "two_track", None
+
+    audios = sorted(
+        p for p in path.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
+    )
+    if len(audios) == 1:
+        return path, "diarize", audios[0]
+    if not audios:
+        raise FileNotFoundError(
+            f"{path} に音声ファイル（{' / '.join(TWO_TRACK_FILES)} または .m4a など）がありません。"
+        )
+    names = "、".join(p.name for p in audios)
+    raise ValueError(f"{path} に音声ファイルが複数あります（{names}）。ファイルを直接指定してください。")
+
+
+def run(
+    path: Path, num_speakers: int | None = None, force: bool = False
+) -> Path:
+    """音声ファイルまたは会議フォルダを議事録まで通す。生成した minutes.md のパスを返す。"""
+    session_dir, mode, audio_path = _resolve_input(Path(path))
+    transcript_path = session_dir / "transcript.json"
+    print(f"=== 処理対象: {session_dir}（{mode}） ===", flush=True)
+
+    if transcript_path.exists() and not force:
+        print(f"{transcript_path} があるので文字起こしを省略します（やり直すなら --force）。")
+    elif mode == "diarize":
+        # whisperx は重く HF_TOKEN も要るので、使うときだけ読み込む
+        from minutes.transcribe.diarize import diarize_file
+
+        diarize_file(audio_path, num_speakers)
+    else:
+        from minutes.transcribe.stt import transcribe_session
+
+        transcribe_session(session_dir)
+
+    from minutes.summarize.gemini import summarize_session
+
     minutes_path = summarize_session(session_dir)
     print("=== 完了 ===")
     return minutes_path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="録音→議事録の一括処理")
+    parser = argparse.ArgumentParser(description="音声 → 文字起こし → 議事録の一括処理")
     parser.add_argument(
-        "session_dir",
+        "path",
         nargs="?",
+        type=Path,
         default=None,
-        help="処理する録音フォルダ（省略時は最新を自動選択）",
+        help="音声ファイルまたは録音フォルダ（省略時は最新の録音フォルダ）",
     )
     parser.add_argument(
-        "--diarize",
+        "--speakers",
+        type=int,
+        default=None,
+        help="参加人数（話者分離のときのみ。省略時は自動推定）",
+    )
+    parser.add_argument(
+        "--force",
         action="store_true",
-        default=False,
-        help="話者分離を実行するかどうか",
+        help="transcript.json があっても文字起こしをやり直す",
     )
     args = parser.parse_args()
 
-    session_dir = Path(args.session_dir) if args.session_dir else _latest_session()
-    run(session_dir)
+    run(args.path or _latest_session(), num_speakers=args.speakers, force=args.force)
 
 
 if __name__ == "__main__":
