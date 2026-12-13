@@ -18,16 +18,17 @@
 
 | ファイル | 役割 |
 |---|---|
-| `minutes/transcribe/diarize.py` | whisperx による文字起こし＋話者分離。`transcript.json` を出力 |
-| `minutes/transcribe/stt.py` | 旧: faster-whisper で `self.wav` / `others.wav` を文字起こし（1対1オンライン用） |
-| `minutes/summarize/gemini.py` | `transcript.json` → `minutes.md`（Gemini）。プロンプトは話者帰属を重視 |
-| `minutes/capture/recorder.py` | PC録音（BlackHole + マイクの2トラック） |
-| `minutes/pipeline.py` | 一括実行。**対面（diarize）には未対応・要修正（後述）** |
-| `minutes/config.py` | 設定。`.env` を自前パーサで読む |
+| `minutes/src/minutes/transcribe/diarize.py` | whisperx による文字起こし＋話者分離。`transcript.json` を出力 |
+| `minutes/src/minutes/transcribe/stt.py` | 旧: faster-whisper で `self.wav` / `others.wav` を文字起こし（1対1オンライン用） |
+| `minutes/src/minutes/summarize/gemini.py` | `transcript.json` → `minutes.md`（Gemini）。プロンプトは話者帰属を重視 |
+| `minutes/src/minutes/capture/recorder.py` | PC録音（BlackHole + マイクの2トラック） |
+| `minutes/src/minutes/pipeline.py` | 一括実行。**対面（diarize）には未対応・要修正（後述）** |
+| `minutes/src/minutes/config.py` | 設定。`.env` を自前パーサで読む |
 | `minutes/recordings/` | 録音と生成物（`.gitignore` 済み。コミットしない） |
 
-依存は `pyproject.toml` の `[dependency-groups] minutes` に分離済み（本番の Docker イメージには入らない）。
-手元で使うときは `uv sync --group minutes`。
+`minutes/` はルートの uv workspace のメンバー（`minutes/pyproject.toml` に依存を定義、src レイアウト）。本番の Docker イメージには入らない（`.dockerignore` で除外）。
+手元で使うときは `uv sync --all-packages`（引数なしの `uv sync` は minutes の依存を外す）。
+動作確認用の2トラック録音は `uv run python minutes/scripts/test_record.py 10`。
 
 ## 3. 使い方
 
@@ -65,7 +66,7 @@ uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 - 秘密情報は**プロジェクトフォルダに置かない**方針（AIエディタに読まれるため）。
   - GCP: `gcloud auth application-default login`（鍵ファイルは作らない）。
   - Hugging Face: `hf auth login`（ホーム配下）。`.env` に置く場合も `.gitignore` 済みか確認。
-- 実名・録音・生成物はコミットしない。計画書（`計画.md`, `議事録UI計画.md`）もコミットしない。
+- 実名・録音・生成物はコミットしない。計画書（`*plan.md`、`.gitignore` 済み）もコミットしない。
 - クラウド化は「Firebase 郵便受け方式」を第一候補とする（Mac は外部公開しない）:
   iPhone → Storage にアップロード + Firestore にジョブ登録 → Mac のワーカーが拾って処理 → 結果を書き戻し → 画面で確認。
   ネイティブアプリは不要（Web画面）。録音はボイスメモ任せ。
@@ -112,6 +113,6 @@ uv run python -m minutes.summarize.gemini minutes/recordings/<会議>
 
 ## 9. コミット前チェック
 
-- 実名入りの `speakers.json`、`recordings/`、`*.log`、`.env`、計画書（`計画.md` / `議事録UI計画.md`）を含めない。
+- 実名入りの `speakers.json`、`recordings/`、`*.log`、`.env`、計画書（`*plan.md`）を含めない。
 - `git add -A` を避け、ファイルを明示して追加。`git diff --cached` で確認。
 - 過去のコミットの `speakers.json` はダミー値のみ（実名は履歴に入っていない）。

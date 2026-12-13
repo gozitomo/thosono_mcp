@@ -6,6 +6,20 @@
 
 ---
 
+## ディレクトリ構成
+
+```text
+minutes/
+  pyproject.toml   # uv workspace メンバー（whisperx などの依存）
+  README.md
+  docs/            # 引き継ぎ書など
+  scripts/         # 動作確認用スクリプト（test_record.py）
+  src/minutes/     # パッケージ本体（capture / transcribe / summarize / config / pipeline）
+  recordings/      # 録音と生成物（.gitignore 済み）
+```
+
+---
+
 ## 仕組み
 
 ### パターンA：1対1オンライン会議（2トラック録音）
@@ -14,18 +28,18 @@
           相手の声（BlackHole 経由） ──→ others.wav
 
 [会議後]  self.wav / others.wav
-            → faster-whisper で文字起こし（minutes/transcribe/stt.py）
+            → faster-whisper で文字起こし（src/minutes/transcribe/stt.py）
             → 時刻順にマージ（self / other ラベル）→ transcript.json
-            → Gemini で議事録化（minutes/summarize/gemini.py）→ minutes.md
+            → Gemini で議事録化（src/minutes/summarize/gemini.py）→ minutes.md
 ```
 
 ### パターンB：複数人会議・録音済み音声（`.m4a` 等）
 ```text
 録音音声（例: meeting.m4a）
-  → WhisperX で文字起こし ＋ アライメント ＋ pyannote 話者分離（minutes/transcribe/diarize.py）
+  → WhisperX で文字起こし ＋ アライメント ＋ pyannote 話者分離（src/minutes/transcribe/diarize.py）
   → speaker_1, speaker_2, ... ラベル付き transcript.json
   →（任意）minutes/speakers.json または transcript.json で話者名を設定
-  → Gemini で発言者付きの議事録を生成（minutes/summarize/gemini.py）→ minutes.md
+  → Gemini で発言者付きの議事録を生成（src/minutes/summarize/gemini.py）→ minutes.md
 ```
 
 ---
@@ -36,8 +50,9 @@
 
 ### 1. 依存パッケージ
 ```bash
-uv sync --group minutes
+uv sync --all-packages
 ```
+`minutes` はルートの uv workspace のメンバーです。`uv sync`（引数なし）はルートの Bot 用依存だけに揃えるため、minutes の依存が外れます。議事録機能を使うときは `--all-packages` を付けてください。
 
 macOS で録音・音声読み込みを行うため、Homebrew で以下を導入します：
 ```bash
@@ -69,7 +84,7 @@ GEMINI_API_KEY="your_gemini_api_key"
 HF_TOKEN="your_huggingface_token"            # diarize.py を使う場合は必須
 ```
 
-その他、`minutes/config.py` では以下の環境変数で上書きできます：
+その他、`minutes/src/minutes/config.py` では以下の環境変数で上書きできます：
 - `MINUTES_MIC_DEVICE`（既定: OS既定入力）
 - `MINUTES_SYSTEM_AUDIO_DEVICE`（既定: `BlackHole 2ch`）
 - `MINUTES_WHISPER_MODEL`（既定: `large-v3`）※`diarize.py` 内は現在 `large-v2` を使用

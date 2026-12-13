@@ -1,7 +1,7 @@
 """動作確認用: 指定秒数だけ2トラックを"同時"録音して、各トラックの音量を表示する。
 
 使い方:
-    uv run python -m minutes.capture._test_record 10
+    uv run python minutes/scripts/test_record.py 10
 """
 
 import sys

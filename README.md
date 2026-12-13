@@ -18,7 +18,7 @@ Discord Bot（Gemini + MCP による自律型タスク管理）と、会議音�
 uv sync
 
 # 議事録機能（minutes/）も使う場合
-uv sync --group minutes
+uv sync --all-packages
 ```
 
 ### 2. Discord Bot の起動

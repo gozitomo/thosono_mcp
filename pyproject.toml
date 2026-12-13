@@ -16,10 +16,5 @@ dependencies = [
     "uvicorn>=0.42.0",
 ]
 
-[dependency-groups]
-minutes = [
-    "numpy>=2.4.6",
-    "sounddevice>=0.5.6",
-    "soundfile>=0.14.0",
-    "whisperx>=3.8.6",
-]
+[tool.uv.workspace]
+members = ["minutes"]
