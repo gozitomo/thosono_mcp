@@ -66,6 +66,12 @@ DIARIZE_BATCH_SIZE = int(os.getenv("MINUTES_DIARIZE_BATCH_SIZE", "4"))
 DIARIZE_ALIGN_DEVICE = os.getenv("MINUTES_DIARIZE_ALIGN_DEVICE", "cpu")
 DIARIZE_DEVICE = os.getenv("MINUTES_DIARIZE_DEVICE", "mps")
 
+# --- iCloud 受付フォルダ（Web サーバー起動時に監視） ---
+# 受付（<ここ>/受付）に置かれた音声を議事録にし、<ここ>/完了 に書き戻す。
+# MINUTES_ICLOUD_DIR を空にすると監視しない。
+_icloud = os.getenv("MINUTES_ICLOUD_DIR", "~/Library/Mobile Documents/com~apple~CloudDocs/議事録")
+ICLOUD_DIR = Path(_icloud).expanduser() if _icloud else None
+
 # --- Gemini ---
 GEMINI_MODEL = os.getenv("MINUTES_GEMINI_MODEL", "gemini-3.8-flash")
 # APIキーは google-genai が GEMINI_API_KEY / GOOGLE_API_KEY を自動参照する

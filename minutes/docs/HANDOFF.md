@@ -109,7 +109,8 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
    - ステップ1（ジョブ基盤と API）は 2026-12-13 実装済み: `minutes/src/minutes/web/`（`store.py` = JobStore/BlobStore のローカル実装、`worker.py` = 1件ずつ処理するワーカー、`app.py` = API）。起動は `uv run python -m minutes.web`。テストは `uv run --package minutes pytest minutes/tests`。
    - `pipeline.run(on_progress=...)` / `diarize_file(on_step=...)` で段階ごとの進捗を受け取れる。
    - ステップ2（画面）は 2026-12-13 実装済み: `minutes/src/minutes/web/static/index.html`（単一 HTML + Vanilla JS。ビルド不要）。一覧／新規アップロード／詳細（議事録・文字起こし・話者名）。API 呼び出しは先頭の `api` オブジェクトに集約（B ではここを Firebase SDK に差し替え）。
-   - 次はステップ3（Tailscale で iPhone から）。
+   - ステップ3は **Tailscale ではなく iCloud Drive の受付フォルダ方式**に変更して 2026-12-13 実装済み（`minutes/src/minutes/web/inbox.py`）。iPhone のボイスメモを `iCloud Drive/議事録/受付/` に保存 → Web サーバーが取り込んで処理 → `議事録/完了/` に .md を書き戻す。Mac はどこからも接続を受けない。Tailscale は外出先から Web 画面を使いたくなったときの任意の追加。
+   - セッションのフォルダ名は「日時_MTG」（タイトルは job.json のみ）。既存フォルダも 2026-12-13 に「日時_MTG」へ改名済み（debu7 / debu9 を除く）。
 8. クラウド基盤への移行（B）（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。
 
 ## 8. 既知の問題・注意

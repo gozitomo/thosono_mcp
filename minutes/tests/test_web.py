@@ -70,7 +70,8 @@ def test_upload_runs_pipeline_to_done(client, runner):
     assert res.status_code == 201
     session = res.json()
     assert session["status"] == "queued"
-    assert session["id"].endswith("_定例")
+    assert session["id"].endswith("_MTG")
+    assert session["title"] == "定例"
 
     assert client.worker.wait_idle()
     done = client.get(f"/api/sessions/{session['id']}").json()

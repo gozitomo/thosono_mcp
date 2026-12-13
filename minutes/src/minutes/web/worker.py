@@ -55,6 +55,8 @@ class Worker:
         self._queue: queue.Queue[tuple[str, bool]] = queue.Queue()
         self._thread: threading.Thread | None = None
         self.current: str | None = None
+        # ジョブが完了またはエラーで終わったときに呼ぶ関数（iCloud への書き戻しなど）
+        self.on_finish: list[Callable[[Session], None]] = []
 
     # --- 外から呼ぶ ---
     def start(self) -> None:
@@ -137,3 +139,9 @@ class Worker:
             self.jobs.save(session)
         finally:
             self.current = None
+
+        for callback in self.on_finish:
+            try:
+                callback(session)
+            except Exception:  # noqa: BLE001 - 通知の失敗でワーカーを止めない
+                traceback.print_exc()

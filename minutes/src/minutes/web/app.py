@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from minutes import config
 from minutes.pipeline import AUDIO_SUFFIXES
+from minutes.web.inbox import InboxWatcher
 from minutes.web.store import ACTIVE_STATUSES, LocalStore, Session, SessionNotFound
 from minutes.web.worker import Runner, Worker
 
@@ -27,18 +28,27 @@ class SpeakerMap(BaseModel):
     speaker_map: dict[str, str]
 
 
-def create_app(root: Path | None = None, runner: Runner | None = None) -> FastAPI:
+def create_app(
+    root: Path | None = None, runner: Runner | None = None, inbox_dir: Path | None = None
+) -> FastAPI:
+    """inbox_dir を渡すと、その下の「受付」フォルダを監視する（iCloud Drive 連携）。"""
     store = LocalStore(root or config.RECORDINGS_DIR)
     worker = Worker(store, store, runner)
+    inbox = InboxWatcher(inbox_dir, store, worker) if inbox_dir else None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         worker.start()
+        if inbox:
+            inbox.start()
         yield
+        if inbox:
+            inbox.stop()
 
     app = FastAPI(title="minutes", lifespan=lifespan)
     app.state.store = store
     app.state.worker = worker
+    app.state.inbox = inbox
 
     def load(session_id: str) -> Session:
         try:

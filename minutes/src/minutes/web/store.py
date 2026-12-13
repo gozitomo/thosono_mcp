@@ -32,7 +32,7 @@ class Session:
     id: str
     title: str
     created_at: str
-    source: str = "upload"  # upload / browser / mac_two_track / cli
+    source: str = "upload"  # upload / browser / icloud / mac_two_track / cli
     mode: str = "diarize"  # diarize / two_track
     audio: list[str] = field(default_factory=list)
     speakers_hint: dict = field(default_factory=lambda: {"num": None, "min": None, "max": None})
@@ -76,7 +76,7 @@ _STAMPED_DIR = re.compile(r"^(?P<stamp>\d{4}-\d{2}-\d{2}_\d{4})(?:_(?P<title>.+)
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
-def _safe_title(title: str) -> str:
+def safe_filename(title: str) -> str:
     """フォルダ名に使えるようにタイトルを整える。"""
     cleaned = _UNSAFE.sub("_", title).strip().strip(".")
     return cleaned[:60] or "無題"
@@ -103,15 +103,24 @@ class LocalStore:
         return self._dir(session_id) / name
 
     # --- JobStore ---
-    def create(self, title: str, **fields) -> Session:
-        stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-        base = f"{stamp}_{_safe_title(title)}"
+    def create(self, title: str, created: datetime | None = None, **fields) -> Session:
+        """セッションを作る。フォルダ名は「日時_MTG」（実名などが入りがちなタイトルはフォルダ名に使わず job.json にだけ持つ）。
+
+        created を渡すとその日時（録音日時など）を使う。省略時は現在時刻。
+        """
+        created = (created or datetime.now()).astimezone()
+        base = f"{created:%Y-%m-%d_%H%M}_MTG"
         with self._lock:
             session_id, n = base, 2
             while (self.root / session_id).exists():
                 session_id, n = f"{base}-{n}", n + 1
             (self.root / session_id).mkdir()
-            session = Session(id=session_id, title=title, created_at=now_iso(), **fields)
+            session = Session(
+                id=session_id,
+                title=title,
+                created_at=created.isoformat(timespec="seconds"),
+                **fields,
+            )
             self._write_job(session)
         return session
 
