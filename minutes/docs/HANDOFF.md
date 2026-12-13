@@ -73,10 +73,14 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
   - GCP: `gcloud auth application-default login`（鍵ファイルは作らない）。
   - Hugging Face: `hf auth login`（ホーム配下）。`.env` に置く場合も `.gitignore` 済みか確認。
 - 実名・録音・生成物はコミットしない。計画書（`*plan.md`、`.gitignore` 済み）もコミットしない。
-- クラウド化は「Firebase 郵便受け方式」を第一候補とする（Mac は外部公開しない）:
-  iPhone → Storage にアップロード + Firestore にジョブ登録 → Mac のワーカーが拾って処理 → 結果を書き戻し → 画面で確認。
-  ネイティブアプリは不要（Web画面）。録音はボイスメモ任せ。
-- 音声を丸ごと Gemini に渡す方式との A/B 比較は未実施（価値があるか判断材料として推奨）。
+- Web 画面は**まず「A. Mac ローカルサーバー」で作り、将来「B. Firebase 郵便受け方式」へ移行する**（2026-12-13 決定）。ネイティブアプリは不要（Web画面）。
+  - A: Mac の FastAPI（127.0.0.1）を `tailscale serve` で tailnet にだけ HTTPS 公開し、iPhone から使う。録音データは Mac の外に出ない。`tailscale funnel` は使わない。
+  - B: iPhone → Storage にアップロード + Firestore にジョブ登録 → Mac のワーカーが拾って処理 → 結果を書き戻し → 画面で確認（Mac は外部公開しない）。
+  - 移行しやすいよう、ジョブの状態・データの形は A の段階から B と同じにし、保存先（JobStore / BlobStore）を差し替え可能にする。
+  - 詳細は計画書 `議事録UI-plan.md`（`.gitignore` 済み、リポジトリ直下）。
+- 音声を丸ごと Gemini に渡す方式は試したが、話者の区別がうまくいかなかった（プロンプトの改善余地はあるが優先度は低い）。
+  → 話者分離はローカル（whisperx + pyannote）で行い、Mac ワーカー前提の「郵便受け方式」で進める（2026-12-13 決定）。
+  再挑戦するなら、音声と話者分離済みの transcript.json を一緒に渡し、誤変換の補正だけを Gemini に任せる案。
 
 ## 6. Google Cloud の状態
 
@@ -101,7 +105,8 @@ HF_HUB_OFFLINE=1 PYTORCH_ENABLE_MPS_FALLBACK=1 caffeinate -i \
    - 残: アライメントを `mps` にする検証（`MINUTES_DIARIZE_ALIGN_DEVICE=mps` で試せる）。
 5. **ハルシネーション対策**: 聞き取れない区間で同じ句が延々と繰り返される（例: 「…?」×数十回）。長すぎる `text` や繰り返しを検出して除外/`（聞き取り不能）` にする後処理。
 6. 話者分離と文字起こしの**並列化**（話者分離がGPU、文字起こしがCPUなので可能。現在の効果は約5.7分分で小さめ）。
-7. クラウド基盤の構築（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。
+7. **Web 画面（A）**: 計画書のステップ 1〜5（ジョブ基盤と API → UI → Tailscale で iPhone → ブラウザ録音 → Mac 2トラック録音の画面操作）。
+8. クラウド基盤への移行（B）（Firestore を **東京 `asia-northeast1`** で作成、Storage バケットも同ロケーション — ロケーションは後から変更不可）、Auth、セキュリティルール（自分だけ読み書き）、音声の自動削除（ライフサイクル）、Web画面、ワーカー。
 
 ## 8. 既知の問題・注意
 
